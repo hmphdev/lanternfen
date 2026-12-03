@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -35,6 +36,7 @@ struct Preview {
     double seconds = 0;
 };
 Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
+constexpr jlong invalidFrame = std::numeric_limits<jlong>::min();
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -83,11 +85,11 @@ Java_dev_lanternfen_preview_MainActivity_nativeConfigure(JNIEnv*, jobject, jlong
     }
 }
 
-extern "C" JNIEXPORT jint JNICALL
+extern "C" JNIEXPORT jlong JNICALL
 Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong handle, jdouble dt, jint move,
        jboolean jumpHeld, jboolean jumpPressed, jboolean reducedMotion) {
     auto* p = preview(handle);
-    if (!p) return -1;
+    if (!p) return invalidFrame;
     if (dt > 0) {
         rainlight::GameInput input{};
         input.moveX = move;
@@ -97,10 +99,10 @@ Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong hand
         p->seconds += dt;
     }
     if (p->mapped && !p->scene.renderGame(p->frame.data(), rainlight::width, p->seconds,
-                                          p->game, reducedMotion)) return -1;
+                                          p->game, reducedMotion, p->viewport.sourceBounds())) return invalidFrame;
     auto* window = p->window.get();
     ANativeWindow_Buffer buffer{};
-    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return -1;
+    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return invalidFrame;
     bool rendered = false;
     if (buffer.width == p->width && buffer.height == p->height && buffer.format == WINDOW_FORMAT_RGBA_8888) {
         auto* out = static_cast<std::uint8_t*>(buffer.bits);
@@ -108,10 +110,8 @@ Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong hand
             : p->scene.renderGame(out, buffer.stride, p->seconds, p->game, reducedMotion);
     }
     const int posted = ANativeWindow_unlockAndPost(window);
-    if (!rendered || posted != 0) return -1;
-    int lit = 0;
-    for (const auto& b : p->game.beacons()) if (b.lit) ++lit;
-    return lit | (int(p->game.beacons().size()) << 8) | (p->game.won() ? (1 << 16) : 0);
+    if (!rendered || posted != 0) return invalidFrame;
+    return p->game.worldSnapshot();
 }
 
 extern "C" JNIEXPORT void JNICALL

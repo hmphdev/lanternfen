@@ -21,8 +21,13 @@ struct Blade {int x, y, h, lean; unsigned color;};
 struct Canvas {
     std::uint8_t* out;
     int stride;
+    SceneBounds bounds{};
+    int origin = 0;
+    bool visible(double x, double radius) const {
+        return (x + radius) * scale + origin >= bounds.left &&
+               (x - radius) * scale + origin < bounds.right;
+    }
     void pixel(int x, int y, unsigned rgb, int a = 255) const {
-        if (x < 0 || x >= width || y < 0 || y >= height || a <= 0) return;
         auto* p = out + (std::size_t(y) * stride + x) * 4;
         if (a == 255) {
             p[0] = rgb >> 16; p[1] = rgb >> 8; p[2] = rgb;
@@ -34,9 +39,13 @@ struct Canvas {
         }
     }
     void box(double x, double y, double w, int h, unsigned color, int a = 255) const {
-        const int xx = static_cast<int>(std::floor(x * scale)), yy = static_cast<int>(std::floor(y * scale));
-        const int ww = static_cast<int>(std::round(w * scale));
-        for (int j=0; j<h*scale; ++j) for (int i=0; i<ww; ++i) pixel(xx+i,yy+j,color,a);
+        if (a <= 0) return;
+        const int xx = static_cast<int>(std::floor(x * scale)) + origin;
+        const int yy = static_cast<int>(std::floor(y * scale));
+        const int right = std::min(bounds.right, xx + static_cast<int>(std::round(w * scale)));
+        const int left = std::max(bounds.left, xx);
+        for (int j = std::max(bounds.top, yy); left < right && j < std::min(bounds.bottom, yy+h*scale); ++j)
+            for (int i = left; i < right; ++i) pixel(i,j,color,a);
     }
     // Replay plan for a layer whose content never changes: the per-pixel
     // alpha classification is paid once, when the plan is built, instead of
@@ -46,34 +55,29 @@ struct Canvas {
     // Spans never cross source rows. Map each offset through the output stride.
     template<std::uint32_t layerWidth>
     void plan(const std::uint8_t* src, const std::vector<std::uint32_t>& entries,
-              int x, int y, int squash = 0) const {
+              int x, int y, std::size_t first = 0, std::size_t last = std::size_t(-1)) const {
+        x += origin;
+        last = std::min(last, entries.size());
         // Sprites can extend off the scene near its edges. Never form a
         // pointer before the buffer, even if the visible span is inside it.
-        const bool inside = x >= 0 && x <= width - int(layerWidth) && y >= 0 &&
-            y <= (layerWidth == width ? 0 : height - spriteHeight + squash);
+        const bool inside = x >= bounds.left && x <= bounds.right - int(layerWidth) && y >= bounds.top &&
+            y <= bounds.bottom - (layerWidth == width ? height : spriteHeight);
         auto* origin = inside ? out + (std::size_t(y) * stride + x) * 4 : nullptr;
-        for (std::size_t k = 0; k < entries.size(); k += 2) {
+        for (std::size_t k = first; k < last; k += 2) {
             const std::uint32_t offset = entries[k];
             const std::uint32_t length = entries[k+1];
             const auto* from = src + std::size_t(offset)*4;
-            int row = int(offset/layerWidth);
+            const int row = int(offset/layerWidth);
             const int col = int(offset%layerWidth);
-            if (squash != 0) {
-                // Drop scanlines rather than blending them; the bottom of the
-                // sprite stays planted while its torso settles into the step.
-                const int skipped = row * squash / spriteHeight;
-                if ((row + 1) * squash / spriteHeight != skipped) continue;
-                row -= skipped;
-            }
             std::uint8_t* to;
             std::uint32_t count = length;
             if (inside) {
                 to = origin + (std::size_t(row)*stride + col)*4;
             } else {
-                if (y + row < 0 || y + row >= height) continue;
+                if (y + row < bounds.top || y + row >= bounds.bottom) continue;
                 const int left = x + col;
-                const int start = std::max(0, left);
-                const int end = std::min(width, left + int(length ? length : 1));
+                const int start = std::max(bounds.left, left);
+                const int end = std::min(bounds.right, left + int(length ? length : 1));
                 if (end <= start) continue;
                 if (length) count = end - start;
                 from += (start - left)*4;
@@ -91,8 +95,11 @@ struct Canvas {
         }
     }
     void light(int cx, int cy, int radius, int intensity, const double* falloff) const {
-        for (int y=std::max(-radius,-cy); y<=std::min(radius,height-1-cy); ++y)
-        for (int x=std::max(-radius,-cx); x<=std::min(radius,width-1-cx); ++x) {
+        cx += origin;
+        const int left = std::max(-radius,bounds.left-cx), right = std::min(radius,bounds.right-1-cx);
+        if (left > right) return;
+        for (int y=std::max(-radius,bounds.top-cy); y<=std::min(radius,bounds.bottom-1-cy); ++y)
+        for (int x=left; x<=right; ++x) {
             const int d2 = x*x+y*y;
             if (d2 >= radius*radius) continue;
             const double f = falloff[d2];
@@ -121,7 +128,8 @@ double fract(double x) { return x-std::floor(x); }
 double wrap(double x, double size) { return size*fract(x/size); }
 double wind(double t, int x) { return std::sin(t*1.65-x*.043); }
 
-void rain(const Canvas& c,double t,bool near,double lightX=173,double lightY=180) {
+struct LightPosition { double x, y; };
+void rain(const Canvas& c,double t,bool near,std::optional<LightPosition> light) {
     Seeds rng;
     for(int i=0; i<145; ++i) {
         const int x=rng.range(0,sceneWidth-1), y=rng.range(0,sceneHeight-1);
@@ -130,7 +138,7 @@ void rain(const Canvas& c,double t,bool near,double lightX=173,double lightY=180
         if((pace>.78)!=near) continue;
         const double yy=wrap(y+t*(64+pace*86),sceneHeight), xx=wrap(x-t*(13+pace*31),sceneWidth);
         if(!near && xx<69 && yy<180) continue;
-        const double lit=std::max(0.0,1-std::hypot(xx-lightX,yy-lightY)/31);
+        const double lit=light ? std::max(0.0,1-std::hypot(xx-light->x,yy-light->y)/31) : 0;
         const double slant=.24+wind(t,static_cast<int>(xx))*.07;
         const unsigned tint=lit>.16?0xffce8b:near?0x9aabbc:0xa2b6c3;
         const int a=lit>.16?static_cast<int>(54+lit*122):near?110:65;
@@ -138,13 +146,23 @@ void rain(const Canvas& c,double t,bool near,double lightX=173,double lightY=180
     }
 }
 
-void water(const Canvas& c,double t) {
+void water(const Canvas& c,double t, bool ravine, double scroll = 0, const Game* game = nullptr) {
     Seeds rng;
     for(int i=0;i<62;++i) {
         const int x=rng.range(0,479), y=rng.range(209,268), len=rng.range(2,17);
         const double a=std::sin(t*1.65+rng.unit()*2*pi);
-        if(a>.24) c.box(wrap(x+t*(5+(y-208)*.12),sceneWidth),y,len,1,0xa0dccb,static_cast<int>(20+a*48));
+        if (a <= .24) continue;
+        const double left = wrap(x - std::fmod(scroll, sceneWidth) + t*(5+(y-208)*.12), sceneWidth);
+        if (!c.visible(left, len)) continue;
+        const int opacity = static_cast<int>(20+a*48);
+        if (!game) c.box(left,y,len,1,0xa0dccb,opacity);
+        else for (int i = 0; i < len; ++i) {
+            const double worldX = scroll + left + i;
+            if ((worldX < starterWest || worldX >= starterEast) && y+1 <= game->groundAt(worldX))
+                c.box(left+i,y,1,1,0xa0dccb,opacity);
+        }
     }
+    if (!ravine) return;
     for(int i=0;i<52;++i) {
         const double f=rng.unit();
         const int dx=rng.range(-4,5), len=rng.range(1,12);
@@ -188,6 +206,7 @@ void atmosphere(const Canvas& c,double t) {
 // Cut stone, beveled metal and amber glass keep the route legible against the
 // cool background. Only the lit lamps throw light into the rain.
 void beacon(const Canvas& c, double x, double y, bool lit, double t, const double* falloff) {
+    if (!c.visible(x, lit ? 23 : 6)) return;
     const double flameY = y-20;
     if (lit) c.light(int(x*scale), int(flameY*scale), 23*scale,
                      int(104 + 15*std::sin(t*5+x*.73)), falloff);
@@ -263,7 +282,13 @@ bool CoverViewport::resize(int viewportWidth, int viewportHeight, double magnifi
     rows_.swap(rows);
     outputWidth_ = viewportWidth;
     contiguous_ = contiguous;
+    inspection_ = magnification > 1;
     return true;
+}
+
+SceneBounds CoverViewport::sourceBounds() const {
+    if (runs_.empty()) return {};
+    return {runs_.front().source, rows_.front(), runs_.back().source + 1, rows_.back() + 1, inspection_};
 }
 
 bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
@@ -310,28 +335,58 @@ bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
     return true;
 }
 
-Scene::Scene(std::vector<std::uint8_t> art) : art_(std::move(art)) {
+Scene::Scene(std::vector<std::uint8_t> art, const CharacterAtlas* character) : art_(std::move(art)) {
     if (art_.size() != assetSize) return; // render() will reject it
     platePlan_ = buildLayerPlan(art_.data()+plate, width, height);
-    for (int pose = 0; pose < 5; ++pose)
-        spritePlans_[pose] = buildLayerPlan(art_.data()+2*plate+poseSize*pose, spriteWidth, spriteHeight);
-    for (int i = 0; i < int(playerArt_[0].size()); ++i) {
-        auto& normal = playerArt_[0][i];
-        auto& mirror = playerArt_[1][i];
-        const auto* base = art_.data() + 2*plate + poseSize*(i < 5 ? i : 2);
-        if (i >= 5) {
-            normal.pixels.assign(base, base + poseSize);
-            animatePlayerPose(normal.pixels.data(), spriteWidth, spriteHeight, i-5);
-            normal.plan = buildLayerPlan(normal.pixels.data(), spriteWidth, spriteHeight);
-            base = normal.pixels.data();
-        }
-        mirror.pixels.resize(poseSize);
-        for (int y = 0; y < spriteHeight; ++y) for (int x = 0; x < spriteWidth; ++x)
-            std::memcpy(mirror.pixels.data() + (y*spriteWidth + x)*4,
-                        base + (y*spriteWidth + spriteWidth-1-x)*4, 4);
-        mirror.plan = buildLayerPlan(mirror.pixels.data(), spriteWidth, spriteHeight);
+    std::size_t entry = 0;
+    for (int y = 0; y <= height; ++y) {
+        while (entry < platePlan_.size() && platePlan_[entry] < std::uint32_t(y * width)) entry += 2;
+        plateRows_[y] = entry;
+    }
+    for (int y = 0; y < height; ++y) for (int side = 0; side < 2; ++side) {
+        const int x = (side == 0 ? starterWest : starterEast) * scale;
+        const auto* bg = art_.data() + (y * width + x) * 4;
+        const auto* fg = bg + plate;
+        const int a = fg[3];
+        for (int i = 0; i < 3; ++i)
+            starterEdges_[side][y*4+i] = (bg[i]*(255-a) + fg[i]*a + 127)/255;
     }
     lanternFalloff_ = lightFalloff(23*scale);
+    if (character && character->idle.pixels.size() == poseSize) {
+        animatedIdle_ = false;
+        storeFrame(0, character->idle.pixels.data(), character->idle.light);
+        for (std::size_t i = 0; i < motionPoseCount; ++i) {
+            const auto& frame = character->poses[i];
+            if (frame.pixels.size() == poseSize)
+                storeFrame(idleFrameCount+i, frame.pixels.data(), frame.light);
+        }
+        return;
+    }
+    const auto* idle = art_.data() + 2*plate;
+    for (std::size_t i = 0; i < idleFrameCount; ++i)
+        storeFrame(i, idle+poseSize*i, SpriteAnchor{57,23});
+    std::vector<std::uint8_t> scratch(poseSize);
+    for (std::size_t i = 0; i < motionPoseCount; ++i) {
+        std::fill(scratch.begin(), scratch.end(), 0);
+        const auto light = paintVeyrPose(scratch.data(), idle+poseSize*2, static_cast<MotionPose>(i));
+        storeFrame(idleFrameCount+i, scratch.data(), light);
+    }
+}
+
+void Scene::storeFrame(std::size_t frame, const std::uint8_t* pixels, std::optional<SpriteAnchor> light) {
+    if (light && (light->x < 0 || light->x >= spriteWidth/scale ||
+                  light->y < 0 || light->y >= spriteHeight/scale)) light.reset();
+    auto& normal = playerArt_[0][frame];
+    normal.pixels.assign(pixels, pixels+poseSize);
+    normal.plan = buildLayerPlan(pixels, spriteWidth, spriteHeight);
+    normal.light = light;
+    auto& mirror = playerArt_[1][frame];
+    mirror.pixels.resize(poseSize);
+    for (int y = 0; y < spriteHeight; ++y) for (int x = 0; x < spriteWidth; ++x)
+        std::memcpy(mirror.pixels.data() + (y*spriteWidth + x)*4,
+                    pixels + (y*spriteWidth + spriteWidth-1-x)*4, 4);
+    mirror.plan = buildLayerPlan(mirror.pixels.data(), spriteWidth, spriteHeight);
+    if (light) mirror.light = SpriteAnchor{spriteWidth/scale-light->x, light->y};
 }
 
 std::vector<std::uint32_t> Scene::buildLayerPlan(const std::uint8_t* src,
@@ -354,71 +409,181 @@ std::vector<std::uint32_t> Scene::buildLayerPlan(const std::uint8_t* src,
     return entries;
 }
 
+const Scene::TerrainStrip& Scene::terrainStrip(const Game& game, std::int64_t chunk, int start, int end) const {
+    constexpr int chunkPixels = worldChunk * scale;
+    const auto base = chunk * chunkPixels;
+    const bool west = base + start < starterWest * scale;
+    const int seam = (west ? starterWest : starterEast) * scale;
+    const double edgeHeight = game.starterEdgeHeight(west);
+    const auto slots = std::int64_t(terrainCache_.size());
+    auto& strip = terrainCache_[(chunk % slots + slots) % slots];
+    if (strip.chunk == chunk && strip.start == start && strip.end == end && strip.edgeHeight == edgeHeight)
+        return strip;
+    strip.chunk = chunk;
+    strip.start = start;
+    strip.end = end;
+    strip.edgeHeight = edgeHeight;
+    const int w = end - start;
+    strip.pixels.resize(std::size_t(w) * height * 4);
+    struct Column { int bed, ridge, trees, reed, alpha; std::uint32_t seed; };
+    std::array<Column, chunkPixels> columns;
+    for (int i = 0; i < w; ++i) {
+        const auto x = base + start + i;
+        const double worldX = double(x) / scale;
+        const double phase = std::fmod(worldX, 8192.0) * (2 * pi / 8192);
+        std::uint32_t seed = std::uint32_t(x) * 747796405u + 2891336453u;
+        seed = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737u;
+        const int bed = int(std::ceil(game.groundAt(worldX) * scale));
+        const int ridge = int((120 + 19*std::sin(17*phase) + 13*std::sin(31*phase)) * scale);
+        const int trees = ridge + 108 - int(31*std::abs(std::sin(137*phase)*std::sin(211*phase)));
+        const auto distance = std::min<std::int64_t>(48*scale, std::abs(x - seam));
+        columns[i] = {bed, ridge, trees, bed < 219*scale && (seed & 31) == 0 ? 3+int(seed>>28) : 0,
+                      int(distance*256/(48*scale)), seed};
+    }
+    const auto& edge = starterEdges_[west ? 0 : 1];
+    for (int y = 0; y < height; ++y) {
+        auto* out = strip.pixels.data() + std::size_t(y) * w * 4;
+        for (int i = 0; i < w; ++i, out += 4) {
+            const auto& col = columns[i];
+            unsigned rgb;
+            if (y >= col.bed) rgb = y < col.bed + 4 ? 0x53665c : y < col.bed + 15 ? 0x384a49 : 0x27353c;
+            else if (y >= col.bed - col.reed) rgb = 0x687b65;
+            else if (y >= waterline * scale) rgb = y < waterline*scale + 3 ? 0x709393 : 0x365968;
+            else if (y >= col.trees) rgb = 0x415c64;
+            else if (y >= col.ridge) rgb = 0x4e6476;
+            else rgb = y < 40 * scale ? 0x252e49 : y < 85 * scale ? 0x38445b : 0x505a70;
+            const unsigned grain = ((col.seed >> ((y / 2) & 15)) ^ (unsigned(y/2)*397u)) & 3;
+            for (int k = 0; k < 3; ++k) {
+                const unsigned tint = ((rgb >> (16 - 8*k)) & 255) + grain;
+                out[k] = (tint*col.alpha + edge[y*4+k]*(256-col.alpha)) >> 8;
+            }
+            out[3] = 255;
+        }
+    }
+    return strip;
+}
+
+void Scene::drawTerrain(std::uint8_t* output, int stride, const Game& game,
+                        std::int64_t camera, SceneBounds bounds) const {
+    constexpr int chunkPixels = worldChunk * scale;
+    constexpr int west = starterWest * scale, east = starterEast * scale;
+    const auto end = camera + bounds.right;
+    for (auto x = camera + bounds.left; x < end;) {
+        const std::uint8_t* src;
+        int srcStride, count;
+        if (x >= west && x < east) {
+            src = art_.data() + x * 4;
+            srcStride = width;
+            count = int(std::min<std::int64_t>(end, east) - x);
+        } else {
+            const auto chunk = chunkAtPixel(x);
+            const auto base = chunk * chunkPixels;
+            const int start = x < west ? 0 : int(std::max<std::int64_t>(0, east - base));
+            const int stop = x < west ? int(std::min<std::int64_t>(chunkPixels, west - base)) : chunkPixels;
+            const auto& strip = terrainStrip(game, chunk, start, stop);
+            srcStride = stop - start;
+            src = strip.pixels.data() + (x - base - start) * 4;
+            count = int(std::min(end, base + stop) - x);
+        }
+        auto* dst = output + (std::size_t(bounds.top)*stride + (x-camera))*4;
+        src += std::size_t(bounds.top) * srcStride * 4;
+        for (int y = bounds.top; y < bounds.bottom; ++y) {
+            std::memcpy(dst, src, count*4);
+            if (y + 1 < bounds.bottom) { dst += stride*4; src += srcStride*4; }
+        }
+        x += count;
+    }
+}
+
 bool Scene::render(std::uint8_t* output,int stride,double seconds) const {
-    return compose(output, stride, seconds, nullptr, false);
+    return compose(output, stride, seconds, nullptr, false, {});
 }
 
 bool Scene::renderGame(std::uint8_t* output, int stride, double seconds,
-                       const Game& game, bool reducedMotion) const {
-    return compose(output, stride, seconds, &game, reducedMotion);
+                       const Game& game, bool reducedMotion, SceneBounds bounds) const {
+    return compose(output, stride, seconds, &game, reducedMotion, bounds);
 }
 
 bool Scene::compose(std::uint8_t* output, int stride, double seconds,
-                    const Game* game, bool reducedMotion) const {
-    if(!output || stride<width || art_.size()!=assetSize || !std::isfinite(seconds)) return false;
+                    const Game* game, bool reducedMotion, SceneBounds bounds) const {
+    if (!output || stride < width || art_.size() != assetSize || !std::isfinite(seconds) ||
+        bounds.left < 0 || bounds.right > width || bounds.left >= bounds.right ||
+        bounds.top < 0 || bounds.bottom > height || bounds.top >= bounds.bottom) return false;
     const double t=reducedMotion ? 0.0 : std::clamp(seconds,0.0,1e9);
-    const Canvas c{output,stride};
-    for(int y=0;y<height;++y) std::memcpy(output+std::size_t(y)*stride*4,art_.data()+std::size_t(y)*width*4,width*4);
-    const PlayerState* player = game ? &game->player() : nullptr;
-    const bool mirrored = player && player->facing < 0;
-    const double px = player ? player->x-33 : 116;
-    double settle = 0;
-    if (player && player->grounded) {
-        const double age = std::max(0.0, seconds-player->lastLand);
-        settle = player->landImpact*std::max(0.0,1-age/.13);
-    }
-    const int squash = int(std::round(settle*7));
-    const double py = player ? player->y-59+player->bob + double(squash)/scale : 157;
-    constexpr int lightRow = 23*scale;
-    const double lightX = px+(mirrored ? 9 : 57);
-    const double lightY = py+double(lightRow-lightRow*squash/spriteHeight)/scale;
-    water(c,t);
-    if (!reducedMotion) rain(c,t,false,lightX,lightY);
-    c.plan<width>(art_.data()+plate, platePlan_, 0, 0);
-    const double intensity=.78+.15*std::sin(t*5.7)+.07*std::sin(t*11.2);
-    // The puddle is on the foreground plate; keep its flicker inside its existing bounds.
-    for(int j=0;j<5;++j) c.box(170+j*.7+std::sin(t*4.6+j*1.7)*(1+j*.55),215+j,5+j,1,0xffbc6e,static_cast<int>(intensity*(.84-j*.105)*165));
-    for(const auto& b:grass) {
-        const double d=b.lean+wind(t,b.x)*b.h*.3;
-        for(int j=0;j<b.h;++j) { const double f=double(j)/b.h; c.box(b.x+f*f*d,b.y-j,1,1,b.color); }
-    }
-    const int idle=std::clamp(2+static_cast<int>(std::round(wind(t,148)*2)),0,4);
-    int frame = idle;
+    const Canvas c{output,stride,bounds};
+    const auto camera = game ? game->cameraPixel(bounds) : 0;
+    const double scroll = double(camera) / scale;
+    if (game) drawTerrain(output, stride, *game, camera, bounds);
+    else for (int y=0; y<height; ++y)
+        std::memcpy(output+std::size_t(y)*stride*4,art_.data()+std::size_t(y)*width*4,width*4);
+    PlayerState local;
     if (game) {
-        for (const auto& b : game->beacons()) beacon(c,b.x,b.y,b.lit,t,lanternFalloff_.data());
-        if (!reducedMotion) footsteps(c,*player,seconds);
-        if (!player->grounded) frame = player->vy < -25 ? 13 : 14;
-        else if (squash >= 3) frame = 14;
-        else if (std::abs(player->vx) > 3) frame = 5 + player->walkFrame;
-        if (frame >= 5) {
+        local = game->player();
+        local.x -= scroll;
+    }
+    const bool mirrored = game && local.facing < 0;
+    const double px = game ? local.x-33 : 116;
+    const double py = game ? local.y-59 : 157;
+    const auto& frames = playerArt_[mirrored ? 1 : 0];
+    const int idle = animatedIdle_ ? std::clamp(2+static_cast<int>(std::round(wind(t,148)*2)),0,4) : 0;
+    std::size_t frame = idle;
+    if (game && local.pose != MotionPose::idle) {
+        const auto key = idleFrameCount + static_cast<std::size_t>(local.pose);
+        if (!frames[key].pixels.empty()) frame = key;
+    }
+    const auto& sprite = frames[frame];
+    const int x = int(std::round(px*scale)), y = int(std::round(py*scale));
+    std::optional<LightPosition> light;
+    if (sprite.light) light = LightPosition{double(x)/scale+sprite.light->x,
+                                            double(y)/scale+sprite.light->y};
+    const double intensity=.78+.15*std::sin(t*5.7)+.07*std::sin(t*11.2);
+    const auto authoredLeft = std::max<std::int64_t>(bounds.left, starterWest*scale-camera);
+    const auto authoredRight = std::min<std::int64_t>(bounds.right, starterEast*scale-camera);
+    const bool showArt = !game || authoredLeft < authoredRight;
+    Canvas art = c;
+    if (game && showArt) {
+        art.origin = -int(camera); // Camera is close to the authored region here.
+        art.bounds.left = int(authoredLeft);
+        art.bounds.right = int(authoredRight);
+    }
+    if (showArt) water(art,t,true);
+    if (game && (!showArt || authoredRight-authoredLeft < bounds.right-bounds.left))
+        water(c,t,false,scroll,game);
+    if (!reducedMotion) rain(c,t,false,light);
+    if (showArt) {
+        art.plan<width>(art_.data()+plate, platePlan_, 0, 0, plateRows_[bounds.top], plateRows_[bounds.bottom]);
+        // The puddle flicker and grass belong to the authored foreground only.
+        if (art.visible(175, 14)) for(int j=0;j<5;++j)
+            art.box(170+j*.7+std::sin(t*4.6+j*1.7)*(1+j*.55),215+j,5+j,1,0xffbc6e,static_cast<int>(intensity*(.84-j*.105)*165));
+        for (const auto& b : grass) if (art.visible(b.x, b.h + std::abs(b.lean))) {
+            const double d=b.lean+wind(t,b.x)*b.h*.3;
+            for(int j=0;j<b.h;++j) { const double f=double(j)/b.h; art.box(b.x+f*f*d,b.y-j,1,1,b.color); }
+        }
+    }
+    if (game) {
+        if (showArt) for (const auto& b : game->beacons()) beacon(c,b.x-scroll,b.y,b.lit,t,lanternFalloff_.data());
+        const auto first = chunkAtPixel(camera + bounds.left - 23*scale);
+        const auto last = chunkAtPixel(camera + bounds.right + 23*scale);
+        for (auto i = first; i <= last; ++i) {
+            if (const auto b = Game::waymark(i))
+                beacon(c,b->x-scroll,b->y,game->waymarkLit(i),t,lanternFalloff_.data());
+        }
+        if (!reducedMotion) footsteps(c,local,seconds);
+        if (frame >= idleFrameCount || !animatedIdle_) {
             const double lift = std::clamp(game->aboveGround()/34, 0.0, 1.0);
             const double foot = game->surfaceY()+1;
             const int opacity = int(104-72*lift);
-            c.box(player->x-10-lift*3, foot, 20+lift*6, 1, 0x101922, opacity/2);
-            c.box(player->x-7-lift*2, foot+1, 14+lift*4, 1, 0x101922, opacity);
+            c.box(local.x-10-lift*3, foot, 20+lift*6, 1, 0x101922, opacity/2);
+            c.box(local.x-7-lift*2, foot+1, 14+lift*4, 1, 0x101922, opacity);
         }
     }
-    const int x = int(std::round(px*scale)), y = int(std::round(py*scale));
-    if (!mirrored && frame < 5) {
-        c.plan<spriteWidth>(art_.data()+2*plate+poseSize*frame, spritePlans_[frame], x, y, squash);
-    } else {
-        const auto& sprite = playerArt_[mirrored ? 1 : 0][frame];
-        c.plan<spriteWidth>(sprite.pixels.data(),sprite.plan,x,y,squash);
-    }
-    c.light(int(lightX*scale),int(lightY*scale),23*scale,static_cast<int>(175*intensity),lanternFalloff_.data());
+    if (c.visible(px + 33, 33)) c.plan<spriteWidth>(sprite.pixels.data(),sprite.plan,x,y);
+    if (light)
+        c.light(x+sprite.light->x*scale,y+sprite.light->y*scale,23*scale,
+                static_cast<int>(175*intensity),lanternFalloff_.data());
     if (!reducedMotion) {
-        atmosphere(c,t);
-        rain(c,t,true,lightX,lightY);
+        if (showArt) atmosphere(art,t);
+        rain(c,t,true,light);
     }
     return true;
 }

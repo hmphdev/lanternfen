@@ -8,12 +8,14 @@ class TitleMenu extends StatefulWidget {
     required this.onEnter,
     this.askGuide = chooseOrigin,
     this.configureGuide,
+    this.configureGm,
     this.guideConfigured = false,
   });
 
   final void Function(Origin) onEnter;
   final Future<Origin> Function(List<String>) askGuide;
   final Future<bool> Function()? configureGuide;
+  final VoidCallback? configureGm;
   final bool guideConfigured;
 
   @override
@@ -129,6 +131,14 @@ class _TitleMenuState extends State<TitleMenu> {
           TextButton(
             onPressed: widget.configureGuide,
             child: const Text('Guide settings', style: TextStyle(color: _gold)),
+          ),
+        if (widget.configureGm != null)
+          TextButton(
+            onPressed: widget.configureGm,
+            child: const Text(
+              'Game master settings',
+              style: TextStyle(color: _gold),
+            ),
           ),
         const SizedBox(height: 12),
         _line(

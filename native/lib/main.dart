@@ -3,6 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'game_master.dart';
+import 'gm_panel.dart';
+import 'gm_provider.dart';
+import 'gm_setup.dart';
 import 'guide_setup.dart';
 import 'route_choice.dart';
 import 'title_menu.dart';
@@ -30,6 +34,15 @@ class Crossing extends StatefulWidget {
 class _CrossingState extends State<Crossing> {
   Origin? _origin;
   GuideSettings? _guide;
+  GmSettings? _gmSettings;
+
+  Future<void> _configureGm() async {
+    final settings = await showDialog<GmSettings>(
+      context: context,
+      builder: (_) => GmSetup(settings: _gmSettings),
+    );
+    if (mounted && settings != null) setState(() => _gmSettings = settings);
+  }
 
   Future<bool> _configureGuide() async {
     final guide = await showDialog<GuideSettings>(
@@ -54,16 +67,36 @@ class _CrossingState extends State<Crossing> {
         ),
         configureGuide: usesPersonalGuide ? _configureGuide : null,
         guideConfigured: _guide != null,
+        configureGm: _configureGm,
       );
     }
-    return Fen(origin: origin, onTitle: () => setState(() => _origin = null));
+    final guide = _guide;
+    return Fen(
+      origin: origin,
+      gmSettings:
+          _gmSettings ??
+          (guide == null
+              ? null
+              : GmSettings(
+                  endpoint: chatCompletionsEndpoint(surplusBaseUrl)!,
+                  key: guide.key,
+                  model: guide.model,
+                )),
+      onTitle: () => setState(() => _origin = null),
+    );
   }
 }
 
 class Fen extends StatefulWidget {
-  const Fen({super.key, required this.origin, required this.onTitle});
+  const Fen({
+    super.key,
+    required this.origin,
+    required this.onTitle,
+    this.gmSettings,
+  });
 
   final Origin origin;
+  final GmSettings? gmSettings;
   final VoidCallback onTitle;
 
   @override
@@ -84,6 +117,9 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   int _total = 0;
   bool _won = false;
   bool _closing = false;
+  bool _gmOpen = false;
+  GmProvider? _gmProvider;
+  GameMaster? _gm;
   late final Future<void> _opened;
   final Map<int, int> _thumbs = {};
   final Set<LogicalKeyboardKey> _keys = {};
@@ -99,6 +135,15 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final settings = widget.gmSettings;
+    if (settings != null) {
+      final provider = _gmProvider = GmProvider(settings);
+      _gm = GameMaster(
+        origin: widget.origin,
+        model: settings.model,
+        complete: provider.complete,
+      );
+    }
     _channel.setMethodCallHandler(_onNativeEvent);
     _opened = _open();
   }
@@ -119,6 +164,8 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _gm?.close();
+    _gmProvider?.close();
     _clearInput();
     WidgetsBinding.instance.removeObserver(this);
     _channel.setMethodCallHandler(null);
@@ -141,12 +188,42 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
     if (!mounted || event.method != 'progress') return;
     final values = Map<Object?, Object?>.from(event.arguments as Map);
     final won = values['won'] == true;
-    if (won) _clearInput();
     setState(() {
       _lit = values['lit'] as int;
       _total = values['total'] as int;
       _won = won;
+      final gm = _gm;
+      final chunk = values['chunk'];
+      final waylights = values['waylights'];
+      if (gm != null && chunk is int && waylights is int) {
+        gm.world = (
+          chunk: chunk,
+          waylights: waylights,
+          won: won,
+          waymark: values['waymark'] == true,
+          waymarkLit: values['waymarkLit'] == true,
+          streamed: values['streamed'] == true,
+          water: values['water'] == true,
+        );
+      }
     });
+  }
+
+  Future<void> _lookAround() async {
+    final gm = _gm;
+    if (gm == null || !gm.canStart || _gmOpen || _closing) return;
+    _gmOpen = true;
+    _clearInput();
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => GmPanel(gm: gm),
+      );
+    } finally {
+      gm.abandon();
+      if (mounted) setState(() => _gmOpen = false);
+    }
   }
 
   Future<void> _command(String method, [Object? args]) async {
@@ -203,7 +280,7 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   }
 
   void _thumb(int pointer, int? action) {
-    if (action != null && _won) return;
+    if (_gmOpen && action != null) return;
     setState(() {
       if (action == null) {
         _thumbs.remove(pointer);
@@ -215,21 +292,21 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (_gmOpen) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (_won && key == LogicalKeyboardKey.keyR && event is KeyDownEvent) {
       _returnToTitle();
       return KeyEventResult.handled;
     }
-    if (_won ||
-        !const [
-          LogicalKeyboardKey.arrowLeft,
-          LogicalKeyboardKey.arrowRight,
-          LogicalKeyboardKey.keyA,
-          LogicalKeyboardKey.keyD,
-          LogicalKeyboardKey.arrowUp,
-          LogicalKeyboardKey.keyW,
-          LogicalKeyboardKey.space,
-        ].contains(key)) {
+    if (!const [
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.keyA,
+      LogicalKeyboardKey.keyD,
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.keyW,
+      LogicalKeyboardKey.space,
+    ].contains(key)) {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {
@@ -244,6 +321,9 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   Future<void> _returnToTitle() async {
     if (_closing) return;
     _closing = true;
+    _gm?.close();
+    _gmProvider?.close();
+    _gmProvider = null;
     _clearInput();
     await _opened;
     await _command('close');
@@ -352,42 +432,24 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
-          child: Text(
-            'LIGHT THE WAY   $_lit / $_total',
-            style: const TextStyle(
-              color: _ink,
-              fontSize: 10,
-              letterSpacing: 1.7,
-            ),
-          ),
+          child: _won
+              ? const Text(
+                  'CROSSING COMPLETE · KEEP EXPLORING',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 10,
+                    letterSpacing: 1.2,
+                  ),
+                )
+              : Text(
+                  'LIGHT THE WAY   $_lit / $_total',
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 10,
+                    letterSpacing: 1.7,
+                  ),
+                ),
         ),
-      ),
-    ),
-  );
-
-  Widget _ending() => ColoredBox(
-    color: const Color(0xa5121924),
-    child: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'The fen remembers',
-            style: TextStyle(color: _ink, fontSize: 28, fontFamily: 'serif'),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Every lantern burns again.',
-            style: TextStyle(color: _ink, fontSize: 13),
-          ),
-          TextButton(
-            onPressed: _returnToTitle,
-            child: const Text(
-              'Return to title',
-              style: TextStyle(color: Color(0xffffc87f)),
-            ),
-          ),
-        ],
       ),
     ),
   );
@@ -491,23 +553,40 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
                 ),
                 if (_total > 0)
                   SafeArea(minimum: const EdgeInsets.all(12), child: _hud()),
-                if (!_won)
+                if (_gm?.canStart == true && !_gmOpen)
                   SafeArea(
-                    minimum: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                    minimum: const EdgeInsets.fromLTRB(12, 48, 12, 12),
                     child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Row(
-                        children: [
-                          _control(-1, Icons.chevron_left, 'Move left'),
-                          const SizedBox(width: 6),
-                          _control(1, Icons.chevron_right, 'Move right'),
-                          const Spacer(),
-                          _control(0, Icons.keyboard_arrow_up, 'Jump'),
-                        ],
+                      alignment: Alignment.topRight,
+                      child: FilledButton.tonal(
+                        onPressed: _lookAround,
+                        child: const Text('Look around'),
                       ),
                     ),
                   ),
-                if (_won) _ending(),
+                SafeArea(
+                  minimum: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Row(
+                      children: [
+                        _control(-1, Icons.chevron_left, 'Move left'),
+                        const SizedBox(width: 6),
+                        _control(1, Icons.chevron_right, 'Move right'),
+                        const Spacer(),
+                        if (_won)
+                          TextButton(
+                            onPressed: _returnToTitle,
+                            child: const Text(
+                              'Return to title',
+                              style: TextStyle(color: Color(0xffffc87f)),
+                            ),
+                          ),
+                        _control(0, Icons.keyboard_arrow_up, 'Jump'),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             );
           },

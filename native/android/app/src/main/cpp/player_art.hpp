@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rainlight.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -8,40 +10,49 @@
 namespace rainlight {
 namespace player_art_detail {
 
-// The exporter crops 66x59 scene pixels at 3x. All pose keys below are in scene
-// pixels relative to that crop, with the original mask, grip and lantern above
-// the join at row 33 (light anchor 57,23).
-constexpr int zoom = 3;
-constexpr int width = 66 * zoom;
-constexpr int height = 59 * zoom;
+// Veyr's 66x59 source crop at 3x. Pose offsets are whole art pixels.
+constexpr int zoom = scale;
+constexpr int width = spriteWidth;
+constexpr int height = spriteHeight;
 constexpr int join = 33;
-constexpr int hem = 49;     // Keep the mantle over most of the legs.
-constexpr int cloakW = 44;  // Stops before the staff.
+constexpr int hem = 49;
+constexpr int cloakW = 44;
 
 struct Point { int x, y; };
 struct Leg { Point knee, ankle; int toe; };
 struct Pose {
     Leg far, near;
-    int tail, front, lift;   // Mantle hem sweep, front-panel sweep, and shortening.
+    Point shoulders, hips, hand, lantern;
+    int tail, front, lift;  // Absolute hem sweep and shortening, independent of torso.
     Point staffTip;
 };
 
-// Keep a boot at the contact baseline in every walking frame. It moves
-// backward under the mantle at the rate the character moves forward. The
-// other boot lifts only a few pixels; the lantern and staff barely sway.
+// The support ankle backs up four art pixels per distance key on level ground.
+// The high and low poses change the upper silhouette without moving its sole.
+// One shared gait, but these poses (and their equipment follow-through) are Veyr's.
 inline constexpr Pose poses[] = {
-    {{{26,44},{23,50},3}, {{34,45},{38,50},4},  0, 0, 0, {48,51}},
-    {{{26,44},{26,49},3}, {{33,45},{35,50},4}, -1, 0, 0, {48,51}},
-    {{{29,44},{30,47},3}, {{32,45},{32,50},4}, -2, 0, 1, {48,51}},
-    {{{32,44},{34,48},3}, {{29,45},{29,50},4}, -1, 0, 0, {47,51}},
-    {{{33,45},{37,50},3}, {{29,45},{26,50},4},  0, 0, 0, {47,51}},
-    {{{32,45},{34,50},3}, {{30,44},{29,49},4}, -1, 0, 0, {47,51}},
-    {{{30,45},{31,50},3}, {{33,44},{33,47},4}, -2, 0, 1, {48,51}},
-    {{{28,45},{27,50},3}, {{34,44},{36,48},4}, -1, 0, 0, {48,51}},
-    // Keep both boots under the body during the hop, extending just before landing.
-    {{{26,44},{24,48},3}, {{33,44},{34,46},4}, -3, 0, 2, {48,49}},
-    {{{27,45},{25,50},3}, {{34,45},{35,49},4}, -2, 0, 1, {48,51}},
+    //                                  shoulders hips   hand   lantern  hem        staff
+    {{{26,44},{23,50},3}, {{35,45},{39,50},4}, {1,0}, {0,0}, {1,0}, {-1,0}, -1, 1, 0, {49,51}}, // contact
+    {{{27,45},{25,49},3}, {{36,46},{35,50},4}, {3,3}, {1,2}, {2,1}, { 0,1},  1, 1, 0, {48,51}}, // load
+    {{{29,43},{32,46},3}, {{33,45},{31,50},4}, {1,1}, {0,0}, {0,1}, { 1,1}, -1, 1, 1, {47,51}}, // pass
+    {{{34,43},{37,47},3}, {{29,44},{27,50},4}, {2,-1},{1,-1},{0,-1},{ 1,0}, -4, 0, 2, {47,51}}, // push
+    {{{34,45},{38,50},3}, {{30,45},{23,50},4}, {0,0}, {0,0}, {-1,0},{ 0,0}, -2, 0, 0, {47,51}},
+    {{{34,46},{34,50},3}, {{30,45},{25,49},4}, {2,3}, {0,2}, {-1,1},{-1,1},  0, 1, 0, {48,51}},
+    {{{32,45},{30,50},3}, {{34,43},{32,46},4}, {0,1}, {0,0}, {0,1}, {-2,1}, -1, 1, 1, {49,51}},
+    {{{28,44},{26,50},3}, {{37,43},{38,47},4}, {2,-1},{1,-1},{1,-1},{-1,0}, -4, 0, 2, {49,51}},
+    // A committed first step, then either leg can catch a stop.
+    {{{26,45},{24,50},3}, {{36,44},{35,48},4}, {4,2}, {1,1}, {2,0}, {-1,1}, -3, 1, 0, {47,51}},
+    {{{29,45},{27,49},3}, {{37,46},{39,50},4}, {-2,2},{0,1}, {1,1}, { 2,1},  2, 2, 0, {48,51}},
+    {{{35,46},{38,50},3}, {{30,45},{28,49},4}, {-2,2},{0,1}, {1,1}, { 2,1},  2, 2, 0, {48,51}},
+    // Extension off the bank, tuck, reach toward the floor, catch, and rise.
+    {{{25,44},{22,51},3}, {{37,42},{36,45},4}, {4,-2},{1,-1},{2,-2},{ 0,-1},-4, 0, 3, {46,51}},
+    {{{29,42},{25,46},3}, {{39,41},{34,45},4}, {3,1}, {1,0}, {1,-2},{-1,-2},-5, 1, 4, {45,49}},
+    {{{27,45},{25,50},3}, {{37,45},{38,49},4}, {-1,-1},{0,0},{2,0}, { 2,0}, -3, 2, 2, {50,51}},
+    {{{28,45},{26,50},3}, {{36,46},{37,50},4}, {2,3}, {1,2}, {1,2}, { 2,2},  1, 2, 0, {48,51}},
+    {{{28,47},{25,50},3}, {{40,47},{39,50},4}, {5,5}, {2,3}, {0,3}, { 3,3},  3, 3, 0, {49,51}},
+    {{{28,44},{27,50},3}, {{34,45},{35,50},4}, {1,1}, {0,1}, {-1,1},{-1,2}, -1, 0, 0, {48,51}},
 };
+static_assert(sizeof(poses) / sizeof(poses[0]) == motionPoseCount);
 
 struct Canvas {
     std::uint8_t* rgba;
@@ -101,8 +112,8 @@ struct Canvas {
     }
 };
 
-inline void boot(Canvas c, Leg leg, bool near) {
-    const Point hip = near ? Point{34,39} : Point{27,39};
+inline void boot(Canvas c, Leg leg, bool near, Point hips) {
+    const Point hip{(near ? 34 : 27) + hips.x, 39 + hips.y};
     const Point k = leg.knee, a = leg.ankle;
     const int toe = leg.toe;
     // Slate rear boot, warmer and brighter near boot, using Veyr's original
@@ -130,61 +141,88 @@ inline int scaleBy(int n, int value, int divisor) {
     return (product + (product < 0 ? -divisor / 2 : divisor / 2)) / divisor;
 }
 
-inline void staff(Canvas c, Point tip) {
-    // Pivot below the original grip. Paint a continuous one-pixel grain so
-    // the thin shaft doesn't break into dots when it crosses the pixel grid.
-    constexpr int base = 47, elbow = 40;
-    const int bend = base + (tip.x - base) / 2 - 1;
-    for (int y = join; y < tip.y; ++y) {
-        const int x = y < elbow ? base + scaleBy(y - join, bend - base, elbow - join)
-                               : bend + scaleBy(y - elbow, tip.x - bend, tip.y - elbow - 1);
-        c.cell(x - 1, y, 0x252d37);
-        c.cell(x + 1, y, 0x252d37);
-        if (y < join + 3) c.cell(x + 2, y, 0x252d37);
-        c.cell(x, y, y == tip.y - 1 ? 0x252d37 : 0x867b69);
+// Copy one art pixel with its original 3x antialiased outline intact.
+inline void stamp(Canvas dst, const std::uint8_t* source, int x, int y, int sx, int sy) {
+    if (x < 0 || y < 0 || x >= width / zoom || y >= height / zoom) return;
+    for (int dy = 0; dy < zoom; ++dy)
+        for (int dx = 0; dx < zoom; ++dx)
+            dst.over(x * zoom + dx, y * zoom + dy,
+                     source + ((sy * zoom + dy) * width + sx * zoom + dx) * 4);
+}
+
+inline void equipment(Canvas c, const std::uint8_t* source, const Pose& p) {
+    const Point hand{48+p.hand.x, 25+p.hand.y};
+    const Point tip = p.staffTip;
+    const Point hook{58+p.hand.x, 11+p.hand.y};
+    c.shape(0x252d37, {{hand.x-2,hand.y}, {hand.x+2,hand.y}, {tip.x+2,tip.y}, {tip.x-1,tip.y}});
+    c.shape(0x867b69, {{hand.x,hand.y}, {hand.x+1,hand.y}, {tip.x+1,tip.y-1}, {tip.x,tip.y-1}});
+    // The grip drives the staff; the lantern is a separate, lagging attachment.
+    for (int y = 0; y < 25; ++y)
+        for (int x = 46; x < (y < 14 ? 61 : 51); ++x)
+            stamp(c, source, x+p.hand.x, y+p.hand.y, x, y);
+    const Point hanger{57+p.lantern.x, 19+p.lantern.y};
+    for (int y = hook.y; y < hanger.y; ++y) {
+        const int x = hook.x + scaleBy(y-hook.y, hanger.x-hook.x, hanger.y-hook.y);
+        c.cell(x, y, 0x84765d);
     }
+    for (int y = 18; y < 30; ++y)
+        for (int x = 52; x < width / zoom; ++x)
+            stamp(c, source, x+p.lantern.x, y+p.lantern.y, x, y);
+
+    const Point shoulder{39+p.shoulders.x, 22+p.shoulders.y};
+    const Point elbow{(shoulder.x+hand.x)/2, std::max(shoulder.y+3, hand.y+4)};
+    c.shape(0x3e4a53, {{shoulder.x-2,shoulder.y-2}, {shoulder.x+2,shoulder.y-1},
+        {elbow.x,elbow.y-2}, {hand.x-1,hand.y-1}, {hand.x+1,hand.y+2},
+        {elbow.x+1,elbow.y+2}, {elbow.x-2,elbow.y+1}, {shoulder.x-2,shoulder.y+3}});
+    c.shape(0x65716e, {{shoulder.x,shoulder.y}, {shoulder.x+1,shoulder.y},
+        {elbow.x,elbow.y-1}, {hand.x-1,hand.y}, {hand.x,hand.y+1},
+        {elbow.x,elbow.y+1}});
+    c.shape(0xb19a79, {{hand.x-1,hand.y-1}, {hand.x+2,hand.y-1},
+                       {hand.x+2,hand.y+2}, {hand.x-1,hand.y+2}});
+    c.cell(hand.x+1, hand.y, 0xd1b890);
 }
 
 } // namespace player_art_detail
 
-inline void animatePlayerPose(std::uint8_t* rgba, int w, int h, int frame) {
-    namespace art = player_art_detail;
-    constexpr int frameCount = sizeof(art::poses) / sizeof(art::poses[0]);
-    if (!rgba || w != art::width || h != art::height || frame < 0 || frame >= frameCount) return;
-    const auto& pose = art::poses[frame];
-    const art::Canvas c{rgba};
-    constexpr int zoom = art::zoom, join = art::join, hem = art::hem, cloakW = art::cloakW;
+// Bake from Veyr's original art only once. Characters with authored frames
+// supply their own atlas instead; the controller does not call this code.
+inline SpriteAnchor paintVeyrPose(std::uint8_t* rgba, const std::uint8_t* base, MotionPose frame) {
+    using namespace player_art_detail;
+    const auto& pose = poses[static_cast<std::size_t>(frame)];
+    const Canvas c{rgba};
+    boot(c, pose.far, false, pose.hips);
+    boot(c, pose.near, true, pose.hips);
 
-    // Retain the exported oxblood split and side-panel shading, but wave and
-    // foreshorten the cropped mantle over the new legs. Only the moving strip
-    // needs a scratch copy; there is no heap allocation.
-    constexpr int rowBytes = cloakW * zoom * 4;
-    std::uint8_t cloak[(hem - join) * zoom][rowBytes];
-    for (int y = 0; y < (hem - join) * zoom; ++y)
-        std::memcpy(cloak[y], c.at(0, join * zoom + y), rowBytes);
-    // The idle export also baked a ground shadow and a moss tuft into this area.
-    std::memset(c.at(0, join * zoom), 0, (h - join * zoom) * w * 4);
+    // Preserve the hand-drawn mask and shoulders, leaning them over the hips.
+    // Inverse-map target rows so stretching never leaves a transparent seam.
+    constexpr int shoulderRow = 22;
+    const int bottom = join + pose.hips.y;
+    const int shoulder = shoulderRow + pose.shoulders.y;
+    for (int y = std::max(0, pose.shoulders.y); y < bottom; ++y) {
+        const int sy = y < shoulder ? y - pose.shoulders.y
+            : shoulderRow + (y - shoulder) * (join - shoulderRow) / (bottom - shoulder);
+        const int dx = pose.shoulders.x + (y < shoulder ? 0 :
+            scaleBy(y - shoulder, pose.hips.x - pose.shoulders.x, bottom - shoulder));
+        // The arm and staff cross the body near the grip and are redrawn as a continuous shape.
+        const int right = sy < 20 ? 46 : sy == 20 ? 38 : 40;
+        for (int x = 0; x < right; ++x) stamp(c, base, x+dx, y, x, sy);
+    }
 
-    art::staff(c, pose.staffTip);
-    art::boot(c, pose.far, false);
-    art::boot(c, pose.near, true);
-
-    const int rows = hem - join - pose.lift;
-    constexpr int split = 29; // The lining marks the pivot between cloak panels.
+    const int rows = hem - pose.lift - bottom;
+    constexpr int split = 29;
     for (int y = 0; y < rows; ++y) {
-        const int sy = art::scaleBy(y, hem - join - 1, rows - 1);
-        const int tail = art::scaleBy(y * y, pose.tail, (rows - 1) * (rows - 1));
-        const int front = art::scaleBy(y, pose.front, rows - 1);
-        for (int x = std::max(0, tail); x < cloakW + front; ++x) {
-            const int sx = x < split ? art::scaleBy(x - tail, split, split - tail)
-                                     : split + art::scaleBy(x - split, cloakW - split, cloakW + front - split);
-            if (sx < 0 || sx >= cloakW) continue;
-            for (int dy = 0; dy < zoom; ++dy)
-                for (int dx = 0; dx < zoom; ++dx)
-                    c.over(x * zoom + dx, (join + y) * zoom + dy,
-                           cloak[sy * zoom + dy] + (sx * zoom + dx) * 4);
+        const int sy = join + scaleBy(y, hem - join - 1, rows - 1);
+        const int tail = pose.hips.x + scaleBy(y*y, pose.tail - pose.hips.x, (rows-1)*(rows-1));
+        const int front = pose.hips.x + scaleBy(y, pose.front - pose.hips.x, rows-1);
+        const int panel = split + (tail + front) / 2;
+        for (int x = tail; x < cloakW + front; ++x) {
+            const int sx = x < panel ? (x-tail)*split/(panel-tail)
+                : split + (x-panel)*(cloakW-split)/(cloakW+front-panel);
+            stamp(c, base, x, bottom+y, sx, sy);
         }
     }
+    equipment(c, base, pose);
+    return {57+pose.lantern.x, 23+pose.lantern.y};
 }
 
 } // namespace rainlight

@@ -18,8 +18,7 @@ struct PlayerState {
     double x = 149, y = 216;
     double vx = 0, vy = 0;  // Scene units per second, positive y down.
     double facing = 1;      // +1 = original art orientation; -1 = mirrored.
-    int walkFrame = 0;     // Distance-based gait key, 0..7.
-    double bob = 0;         // Vertical offset in scene units.
+    MotionPose pose = MotionPose::idle; // Presentation only.
     bool grounded = true;
     double lastLand = -1e9, lastStep = -1e9;  // Simulation seconds since reset.
     double landImpact = 0;  // Normalized vertical speed at last contact.
@@ -32,9 +31,18 @@ struct Beacon {
 
 enum class Origin { west, bank, east };
 
+inline constexpr int starterWest = 78, starterEast = sceneWidth - 14;
+inline constexpr int worldChunk = 128;
+inline constexpr double waterline = 209, wadingBed = sceneHeight - 24;
+
+inline std::int64_t chunkAtPixel(std::int64_t x) {
+    constexpr int pixels = worldChunk * scale;
+    return x / pixels - (x % pixels < 0);
+}
+
 class Game {
 public:
-    Game();
+    explicit Game(LocomotionStyle style = {});
     // Takes the foreground RGBA8888 plate (width x height), not the full asset.
     // The pixels are only read during this call; follow it with reset().
     void setTerrain(const std::uint8_t* foregroundPlate);
@@ -48,24 +56,37 @@ public:
     double aboveGround() const { return surfaceY() + anchorOffset_ - player_.y; }
     const std::array<Beacon, 3>& beacons() const { return beacons_; }
     bool won() const { return won_; }
+    // Android wire snapshot: signed chunk above 8 bits of local facts.
+    std::int64_t worldSnapshot() const;
+    double groundAt(double x) const;
+    std::int64_t cameraPixel(SceneBounds bounds = {}) const;
+    double starterEdgeHeight(bool west) const { return ground_[(west ? starterWest : starterEast) * scale]; }
+
+    // One deterministic optional waymark per generated chunk. The starter
+    // objective is separate. Only nearby activation state is retained.
+    static std::optional<Beacon> waymark(std::int64_t chunk);
+    bool waymarkLit(std::int64_t chunk) const;
 
 private:
-    double groundAt(double x) const;
+    void trackCamera();
     void tick(double move, bool jumpHeld);
-    void updateAnimation(double distance);
 
     std::array<double, width> ground_{};
+    double cameraX_ = 0;
     double anchorOffset_ = 0;
     PlayerState player_;
     std::array<Beacon, 3> beacons_{};
     bool won_ = false;
+    static constexpr int waymarkSlots = 9;
+    struct WaymarkState { std::int64_t chunk = 0; bool lit = false; };
+    std::array<WaymarkState, waymarkSlots> waymarks_{};
 
     std::uint64_t ticks_ = 0;
     double remainder_ = 0;
     bool jumpEdge_ = false;
     double jumpBuffer_ = 0;
     double coyote_ = 0;
-    double gait_ = 0;
+    Locomotion locomotion_;
 };
 
 } // namespace rainlight

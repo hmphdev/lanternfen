@@ -80,10 +80,24 @@ int main(int argc, char** argv) {
         const bool right = i < frames/2;
         const auto start = Clock::now();
         game.step({right ? 1.0 : -1.0, i%90 < 18, i%90 == 0}, 1.0/60);
-        if (!scene.renderGame(frameOut.data(), sceneStride, i/60.0, game, false) ||
+        if (!scene.renderGame(frameOut.data(), sceneStride, i/60.0, game, false, viewport.sourceBounds()) ||
             !viewport.blit(frameOut.data(), sceneStride, screenOut.data(), wideStride)) return 2;
         gameplay.add("playable frame", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
     }
     gameplay.report();
+    for (double direction : {-1., 1.}) {
+        game.reset(direction < 0 ? Origin::west : Origin::east);
+        for (int i = 0; i < 15; ++i) game.step({direction}, 1);
+        Sample streamed;
+        for (int i = 0; i < frames; ++i) {
+            const auto start = Clock::now();
+            game.step({direction}, 1.0/60);
+            if (!scene.renderGame(frameOut.data(), sceneStride, i/60.0, game, false, viewport.sourceBounds()) ||
+                !viewport.blit(frameOut.data(), sceneStride, screenOut.data(), wideStride)) return 2;
+            streamed.add(direction < 0 ? "streaming west" : "streaming east",
+                         std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+        streamed.report();
+    }
     return 0;
 }

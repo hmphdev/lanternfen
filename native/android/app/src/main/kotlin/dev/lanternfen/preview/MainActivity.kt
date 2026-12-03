@@ -29,7 +29,7 @@ class MainActivity : FlutterActivity() {
     private external fun nativeConfigure(handle: Long, width: Int, height: Int,
                                          zoom: Double, centerX: Double, centerY: Double): Boolean
     private external fun nativeDraw(handle: Long, dt: Double, move: Int, jumpHeld: Boolean,
-                                    jumpPressed: Boolean, reducedMotion: Boolean): Int
+                                    jumpPressed: Boolean, reducedMotion: Boolean): Long
     private external fun nativeDestroy(handle: Long)
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -209,7 +209,7 @@ class MainActivity : FlutterActivity() {
 
         private fun render() {
             var previousTick = 0L
-            var lastProgress = -1
+            var lastProgress = Long.MIN_VALUE
             var applied = Viewport()
             var firstFrame = true
             var generation = -1
@@ -241,13 +241,18 @@ class MainActivity : FlutterActivity() {
                         if (pressed) jumpPending = false
                     }
                     val progress = nativeDraw(handle, dt, direction, held, pressed, reducedMotion)
-                    firstFrame = progress < 0
-                    if (progress >= 0 && progress != lastProgress) {
+                    firstFrame = progress == Long.MIN_VALUE
+                    if (!firstFrame && progress != lastProgress) {
                         lastProgress = progress
+                        val flags = progress.toInt() and 0xff
+                        val waylights = flags and 7
                         runOnUiThread {
                             if (session === this@Session) channel?.invokeMethod("progress", mapOf(
-                                "lit" to (progress and 0xff), "total" to ((progress ushr 8) and 0xff),
-                                "won" to ((progress and (1 shl 16)) != 0)))
+                                "chunk" to (progress shr 8), "waylights" to waylights,
+                                "lit" to Integer.bitCount(waylights), "total" to 3,
+                                "won" to ((flags and 8) != 0), "waymark" to ((flags and 16) != 0),
+                                "waymarkLit" to ((flags and 32) != 0),
+                                "streamed" to ((flags and 64) != 0), "water" to ((flags and 128) != 0)))
                         }
                     }
                     if (active || firstFrame || requested != applied) {

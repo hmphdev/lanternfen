@@ -7,10 +7,6 @@
 namespace rainlight {
 namespace {
 constexpr double tickSeconds = 1.0 / 120;
-constexpr double waterline = 209;
-constexpr double wadingBed = sceneHeight - 24;
-constexpr int leftEdge = 78;  // The alder hides the bank farther left.
-constexpr int rightEdge = sceneWidth - 14;
 constexpr double beaconX[] = {103, 240, 458};
 constexpr double runSpeed = 64;
 constexpr double wadeSpeed = 32;
@@ -18,14 +14,38 @@ constexpr double riseGravity = 500;
 constexpr double fallGravity = 850;
 constexpr double maxFall = 305;
 constexpr double maxStep = 2;  // Small silhouette irregularities are walkable.
-constexpr double pi = 3.14159265358979323846;
+
+std::uint64_t hash(std::uint64_t x) {
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+double smooth(double t) { return t * t * (3 - 2 * t); }
+
+double generatedFloor(double x) {
+    // Adjacent chunks share their endpoint heights. Alternating shoals and
+    // submerged beds guarantee wading as well as dry land in both directions.
+    const double nodeX = x / worldChunk;
+    const auto node = static_cast<std::int64_t>(std::floor(nodeX));
+    const auto sample = [](std::int64_t i) {
+        return (i % 2 == 0 ? 193.0 : 232.0) + hash(std::uint64_t(i) + 173) % 15;
+    };
+    const double a = sample(node), b = sample(node + 1);
+    return a + (b - a) * smooth(nodeX - node);
+}
+
+std::size_t slot(std::int64_t chunk, int count) {
+    const auto remainder = chunk % count;
+    return static_cast<std::size_t>(remainder < 0 ? remainder + count : remainder);
+}
 
 double approach(double value, double target, double amount) {
     return value + std::clamp(target - value, -amount, amount);
 }
 } // namespace
 
-Game::Game() {
+Game::Game(LocomotionStyle style) : locomotion_(style) {
     ground_.fill(waterline);
     reset();
 }
@@ -33,7 +53,7 @@ Game::Game() {
 void Game::setTerrain(const std::uint8_t* foregroundPlate) {
     if (!foregroundPlate) return;
 
-    for (int x = leftEdge * scale; x < width; ++x) {
+    for (int x = starterWest * scale; x <= starterEast * scale; ++x) {
         // Trace opaque ground connected to the bottom. This ignores hanging
         // foliage; rocks painted on the shoreline can be walked over.
         int y = height;
@@ -47,11 +67,61 @@ void Game::setTerrain(const std::uint8_t* foregroundPlate) {
 }
 
 double Game::groundAt(double x) const {
-    const double artX = std::clamp(x, double(leftEdge), double(rightEdge)) * scale;
+    if (x < starterWest || x >= starterEast) {
+        const bool west = x < starterWest;
+        const double edge = west ? starterWest : starterEast;
+        const double blend = smooth(std::min(1.0, std::abs(x - edge) / 96));
+        const double a = starterEdgeHeight(west);
+        return a + (generatedFloor(x) - a) * blend;
+    }
+    const double artX = x * scale;
     const int column = static_cast<int>(artX);
     const double rise = ground_[column + 1] - ground_[column];
     // Smooth rasterized slopes, but don't turn a vertical lip into a ramp.
     return ground_[column] + (std::abs(rise) <= maxStep ? rise * (artX - column) : 0);
+}
+
+std::int64_t Game::cameraPixel(SceneBounds bounds) const {
+    const double span = bounds.right - bounds.left;
+    // Narrow cover layouts follow more tightly; intentional pinch panning
+    // can still move away from the player until movement resets the zoom.
+    const double x = bounds.inspection ? cameraX_ * scale :
+        std::clamp(cameraX_ * scale, player_.x * scale - bounds.right + span * .25,
+                   player_.x * scale - bounds.left - span * .25);
+    return static_cast<std::int64_t>(std::llround(x));
+}
+
+void Game::trackCamera() {
+    // Anchor the opening composition when possible. A dead zone prevents
+    // minor back-and-forth movements from dragging the whole scene.
+    cameraX_ = std::clamp(cameraX_, player_.x - 300, player_.x - 120);
+}
+
+std::optional<Beacon> Game::waymark(std::int64_t chunk) {
+    // Put the lights near the dry end of each chunk, with a seeded setback.
+    const double setback = 9 + hash(std::uint64_t(chunk) + 431) % 17;
+    const double x = double(chunk) * worldChunk + (chunk % 2 == 0 ? setback : worldChunk - setback);
+    if (x > starterWest - 96 && x < starterEast + 96) return {};
+    return Beacon{x, generatedFloor(x), false};
+}
+
+bool Game::waymarkLit(std::int64_t chunk) const {
+    const auto& state = waymarks_[slot(chunk, waymarkSlots)];
+    return state.lit && state.chunk == chunk;
+}
+
+std::int64_t Game::worldSnapshot() const {
+    const auto chunk = static_cast<std::int64_t>(std::floor(player_.x / worldChunk));
+    int flags = 0;
+    for (std::size_t i = 0; i < beacons_.size(); ++i) {
+        if (beacons_[i].lit) flags |= 1 << i;
+    }
+    if (won_) flags |= 1 << 3;
+    if (waymark(chunk)) flags |= 1 << 4;
+    if (waymarkLit(chunk)) flags |= 1 << 5;
+    if (player_.x < starterWest || player_.x >= starterEast) flags |= 1 << 6;
+    if (surfaceY() > waterline) flags |= 1 << 7;
+    return chunk * 256 + flags;
 }
 
 void Game::reset(Origin origin) {
@@ -67,10 +137,14 @@ void Game::reset(Origin origin) {
     for (std::size_t i = 0; i < beacons_.size(); ++i) {
         beacons_[i] = {beaconX[i], groundAt(beaconX[i]), false};
     }
+    cameraX_ = 0;
+    trackCamera();
     won_ = false;
+    waymarks_.fill({});
     ticks_ = 0;
-    remainder_ = jumpBuffer_ = coyote_ = gait_ = 0;
+    remainder_ = jumpBuffer_ = coyote_ = 0;
     jumpEdge_ = false;
+    locomotion_.reset();
 }
 
 void Game::step(const GameInput& input, double dt) {
@@ -114,11 +188,10 @@ void Game::tick(double move, bool jumpHeld) {
     coyote_ = std::max(0.0, coyote_ - tickSeconds);
 
     const double oldFloor = groundAt(p.x) + anchorOffset_;
-    const double nextX = std::clamp(p.x + p.vx * tickSeconds, double(leftEdge), double(rightEdge));
+    const double nextX = p.x + p.vx * tickSeconds;
     const double nextFloor = groundAt(nextX) + anchorOffset_;
     double floor = oldFloor;
     if (p.y <= nextFloor + maxStep) {
-        if (nextX == leftEdge || nextX == rightEdge) p.vx = 0;
         p.x = nextX;
         floor = nextFloor;
     } else {
@@ -143,37 +216,28 @@ void Game::tick(double move, bool jumpHeld) {
         }
     }
 
-    updateAnimation(std::abs(p.x - oldX));
-    for (Beacon& beacon : beacons_) {
+    locomotion_.update(now, std::abs(p.x - oldX), p.vx, p.vy, move,
+                       p.grounded, p.lastLand, p.landImpact);
+    trackCamera();
+    p.pose = locomotion_.pose();
+    p.lastStep = locomotion_.lastStep();
+    const auto reaches = [&](const Beacon& beacon) {
         const double dx = p.x - beacon.x;
         const double dy = p.y - anchorOffset_ - beacon.y;
-        if (dx * dx + dy * dy <= 12 * 12) beacon.lit = true;
+        return dx * dx + dy * dy <= 12 * 12;
+    };
+    if (!won_) {
+        for (Beacon& beacon : beacons_) if (reaches(beacon)) beacon.lit = true;
+        won_ = std::all_of(beacons_.begin(), beacons_.end(), [](const Beacon& b) { return b.lit; });
     }
-    won_ = std::all_of(beacons_.begin(), beacons_.end(), [](const Beacon& b) { return b.lit; });
-}
-
-void Game::updateAnimation(double distance) {
-    PlayerState& p = player_;
-    if (!p.grounded) {
-        gait_ = 0;
-        p.walkFrame = 0;
-        p.bob = 0;
-        return;
+    if (p.x < starterWest - 84 || p.x > starterEast + 84) {
+        const auto chunk = chunkAtPixel(static_cast<std::int64_t>(std::floor(p.x * scale)));
+        // A marker can be close enough to light from the neighboring chunk.
+        for (auto i = chunk - 1; i <= chunk + 1; ++i) {
+            if (const auto marker = waymark(i); marker && reaches(*marker))
+                waymarks_[slot(i, waymarkSlots)] = {i, true};
+        }
     }
-
-    constexpr double stride = 13;  // Match the planted boot's travel across a half-cycle.
-    if (distance == 0) gait_ = 0;
-    const double nextGait = gait_ + distance;
-    if (std::floor(nextGait / stride) > std::floor(gait_ / stride)) {
-        p.lastStep = ticks_ * tickSeconds;
-    }
-    gait_ = std::fmod(nextGait, 2 * stride);
-    const double swing = std::sin(gait_ * pi / stride);
-    const double effort = std::min(distance / (runSpeed * tickSeconds), 1.0);
-    p.walkFrame = std::min(7, int(gait_ / (2 * stride) * 8));
-    // A slight weight transfer; large vertical offsets pull the planted boot
-    // visibly off the bank and make the lantern bounce with every step.
-    p.bob = -.45 * std::abs(swing) * effort;
 }
 
 } // namespace rainlight
