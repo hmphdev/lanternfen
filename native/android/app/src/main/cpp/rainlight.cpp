@@ -237,27 +237,60 @@ bool CoverViewport::resize(int viewportWidth, int viewportHeight, double magnifi
         return indices;
     };
     // On wider displays preserve the same shoreline-biased framing as the Flutter cover layout.
-    auto columns = map(viewportWidth, width, .5, centerX);
+    const auto columns = map(viewportWidth, width, .5, centerX);
     auto rows = map(viewportHeight, height, verticalAnchor, centerY);
-    columns_.swap(columns);
+    std::vector<ColumnRun> runs;
+    runs.reserve(viewportWidth);
+    bool contiguous = true;
+    for (int col : columns) {
+        if (!runs.empty() && runs.back().source == col) {
+            ++runs.back().count;
+            contiguous = false;
+        } else {
+            if (!runs.empty() && runs.back().source + 1 != col) contiguous = false;
+            runs.push_back({col, 1});
+        }
+    }
+    runs_.swap(runs);
     rows_.swap(rows);
+    outputWidth_ = viewportWidth;
+    contiguous_ = contiguous;
     return true;
 }
 
 bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
                          std::uint8_t* output, int outputStride) const {
-    const int w = static_cast<int>(columns_.size());
-    if (!source || !output || sourceStride < width || outputStride < w || w == 0 || rows_.empty()) return false;
+    if (!source || !output || sourceStride < width || outputStride < outputWidth_ || runs_.empty()) return false;
+    const auto outBytes = std::size_t(outputStride)*4;
+    const auto rowBytes = std::size_t(outputWidth_)*4;
     int previous = -1;
     for (int y : rows_) {
         if (previous == y) {
-            std::memcpy(output, output-std::size_t(outputStride)*4, w*4);
+            std::memcpy(output, output-outBytes, rowBytes);
         } else {
             const auto* row = source+std::size_t(y)*sourceStride*4;
-            for (int x=0; x<w; ++x) std::memcpy(output+x*4, row+columns_[x]*4, 4);
+            if (contiguous_) {
+                std::memcpy(output, row+runs_.front().source*4, rowBytes);
+            } else {
+                // Repeated columns share a source pixel. Copy pairs at once;
+                // memcpy preserves both the pixel bytes and unaligned access.
+                auto* to = output;
+                for (auto run : runs_) {
+                    std::uint32_t pixel;
+                    std::memcpy(&pixel, row+run.source*4, 4);
+                    if (run.count >= 2) {
+                        const std::uint64_t pair = pixel | (std::uint64_t(pixel) << 32);
+                        for (int pairs=run.count/2; pairs>0; --pairs, to+=8) std::memcpy(to, &pair, 8);
+                    }
+                    if (run.count%2) {
+                        std::memcpy(to, &pixel, 4);
+                        to += 4;
+                    }
+                }
+            }
         }
         previous = y;
-        output += std::size_t(outputStride)*4;
+        output += outBytes;
     }
     return true;
 }

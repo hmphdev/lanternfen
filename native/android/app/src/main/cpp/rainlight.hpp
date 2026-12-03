@@ -22,7 +22,11 @@ public:
               std::uint8_t* output, int outputStride) const;
 
 private:
-    std::vector<int> columns_, rows_;
+    struct ColumnRun { int source, count; };
+    std::vector<ColumnRun> runs_;
+    std::vector<int> rows_;
+    int outputWidth_ = 0;
+    bool contiguous_ = false;
 };
 
 class Scene {
