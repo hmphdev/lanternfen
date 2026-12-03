@@ -35,7 +35,7 @@ void checkSame(const PlayerState& a, const PlayerState& b) {
     assert(a.x == b.x && a.y == b.y && a.vx == b.vx && a.vy == b.vy);
     assert(a.facing == b.facing && a.grounded == b.grounded);
     assert(a.walkFrame == b.walkFrame && a.bob == b.bob);
-    assert(a.lastLand == b.lastLand && a.lastStep == b.lastStep);
+    assert(a.lastLand == b.lastLand && a.lastStep == b.lastStep && a.landImpact == b.landImpact);
 }
 } // namespace
 
@@ -72,11 +72,15 @@ int main(int argc, char** argv) {
     auto tap = terrain;
     advance(tap, {0, false, true}, 1);
     double fullApex = 216, tapApex = 216;
-    int landings = 0;
+    int landings = 0, riseTicks = 0, fallTicks = 0;
     for (int i = 0; i < 150; ++i) {
         const double last = jumper.player().lastLand;
         advance(jumper, {0, true, false}, 1);
         advance(tap, {}, 1);
+        if (!jumper.player().grounded) {
+            if (jumper.player().vy < 0) ++riseTicks;
+            else ++fallTicks;
+        }
         fullApex = std::min(fullApex, jumper.player().y);
         tapApex = std::min(tapApex, tap.player().y);
         if (jumper.player().lastLand != last) ++landings;
@@ -84,6 +88,18 @@ int main(int argc, char** argv) {
     assert(fullApex < 190 && tapApex > fullApex + 15);
     assert(landings == 1 && jumper.player().grounded && jumper.player().y == 216);
     assert(jumper.player().lastStep < 0 && jumper.player().lastLand > 0);
+    assert(fallTicks < riseTicks && jumper.player().landImpact > tap.player().landImpact);
+    assert(jumper.aboveGround() == 0);
+
+    // Deliberate start and quick release without skating across the bank.
+    auto braking = terrain;
+    advance(braking, {1}, 8);
+    assert(braking.player().vx > 0 && braking.player().vx < 24);
+    advance(braking, {1}, 24);
+    const double releaseX = braking.player().x;
+    advance(braking, {}, 18);
+    assert(braking.player().vx == 0 && braking.player().x - releaseX < 4);
+    assert(braking.player().walkFrame == 0);
 
     // The left beacon is on higher dry ground. The center and right beacons
     // can then be reached by walking the banks and wading the open channel.

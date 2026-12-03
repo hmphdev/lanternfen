@@ -46,17 +46,25 @@ struct Canvas {
     // Spans never cross source rows. Map each offset through the output stride.
     template<std::uint32_t layerWidth>
     void plan(const std::uint8_t* src, const std::vector<std::uint32_t>& entries,
-              int x, int y) const {
+              int x, int y, int squash = 0) const {
         // Sprites can extend off the scene near its edges. Never form a
         // pointer before the buffer, even if the visible span is inside it.
         const bool inside = x >= 0 && x <= width - int(layerWidth) && y >= 0 &&
-            y <= (layerWidth == width ? 0 : height - spriteHeight);
+            y <= (layerWidth == width ? 0 : height - spriteHeight + squash);
         auto* origin = inside ? out + (std::size_t(y) * stride + x) * 4 : nullptr;
         for (std::size_t k = 0; k < entries.size(); k += 2) {
             const std::uint32_t offset = entries[k];
             const std::uint32_t length = entries[k+1];
             const auto* from = src + std::size_t(offset)*4;
-            const int row = int(offset/layerWidth), col = int(offset%layerWidth);
+            int row = int(offset/layerWidth);
+            const int col = int(offset%layerWidth);
+            if (squash != 0) {
+                // Drop scanlines rather than blending them; the bottom of the
+                // sprite stays planted while its torso settles into the step.
+                const int skipped = row * squash / spriteHeight;
+                if ((row + 1) * squash / spriteHeight != skipped) continue;
+                row -= skipped;
+            }
             std::uint8_t* to;
             std::uint32_t count = length;
             if (inside) {
@@ -364,8 +372,16 @@ bool Scene::compose(std::uint8_t* output, int stride, double seconds,
     const PlayerState* player = game ? &game->player() : nullptr;
     const bool mirrored = player && player->facing < 0;
     const double px = player ? player->x-33 : 116;
-    const double py = player ? player->y-59+player->bob : 157;
-    const double lightX = px+(mirrored ? 9 : 57), lightY = py+23;
+    double settle = 0;
+    if (player && player->grounded) {
+        const double age = std::max(0.0, seconds-player->lastLand);
+        settle = player->landImpact*std::max(0.0,1-age/.13);
+    }
+    const int squash = int(std::round(settle*7));
+    const double py = player ? player->y-59+player->bob + double(squash)/scale : 157;
+    constexpr int lightRow = 23*scale;
+    const double lightX = px+(mirrored ? 9 : 57);
+    const double lightY = py+double(lightRow-lightRow*squash/spriteHeight)/scale;
     water(c,t);
     if (!reducedMotion) rain(c,t,false,lightX,lightY);
     c.plan<width>(art_.data()+plate, platePlan_, 0, 0);
@@ -381,15 +397,23 @@ bool Scene::compose(std::uint8_t* output, int stride, double seconds,
     if (game) {
         for (const auto& b : game->beacons()) beacon(c,b.x,b.y,b.lit,t,lanternFalloff_.data());
         if (!reducedMotion) footsteps(c,*player,seconds);
-        if (!player->grounded) frame = player->vy < 0 ? 13 : 14;
+        if (!player->grounded) frame = player->vy < -25 ? 13 : 14;
+        else if (squash >= 3) frame = 14;
         else if (std::abs(player->vx) > 3) frame = 5 + player->walkFrame;
+        if (frame >= 5) {
+            const double lift = std::clamp(game->aboveGround()/34, 0.0, 1.0);
+            const double foot = game->surfaceY()+1;
+            const int opacity = int(104-72*lift);
+            c.box(player->x-10-lift*3, foot, 20+lift*6, 1, 0x101922, opacity/2);
+            c.box(player->x-7-lift*2, foot+1, 14+lift*4, 1, 0x101922, opacity);
+        }
     }
     const int x = int(std::round(px*scale)), y = int(std::round(py*scale));
     if (!mirrored && frame < 5) {
-        c.plan<spriteWidth>(art_.data()+2*plate+poseSize*frame, spritePlans_[frame], x, y);
+        c.plan<spriteWidth>(art_.data()+2*plate+poseSize*frame, spritePlans_[frame], x, y, squash);
     } else {
         const auto& sprite = playerArt_[mirrored ? 1 : 0][frame];
-        c.plan<spriteWidth>(sprite.pixels.data(),sprite.plan,x,y);
+        c.plan<spriteWidth>(sprite.pixels.data(),sprite.plan,x,y,squash);
     }
     c.light(int(lightX*scale),int(lightY*scale),23*scale,static_cast<int>(175*intensity),lanternFalloff_.data());
     if (!reducedMotion) {

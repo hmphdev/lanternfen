@@ -148,9 +148,9 @@ int main(int argc, char** argv) {
     }
     if (!image) return 3;
 
-    // Review the full-distance gait and both air poses at native sprite scale.
+    // Review the full-distance gait, air poses, and landing at native sprite scale.
     // Capture the first frame of each gait key as Veyr crosses the bank.
-    constexpr int tileW = 216, tileH = 198, columns = 5, frames = 10;
+    constexpr int tileW = 216, tileH = 198, columns = 4, frames = 12;
     std::vector<char> sheet(tileW*tileH*frames*3);
     game.reset();
     now = 0;
@@ -178,6 +178,11 @@ int main(int argc, char** argv) {
     step({1,true}, 19);
     assert(!game.player().grounded && game.player().vy > 0);
     capture(9);
+    for (int frame=0; frame<30 && !game.player().grounded; ++frame) step({1,true}, 1);
+    assert(game.player().grounded && game.player().landImpact > .6);
+    capture(10);
+    step({1}, 9);
+    capture(11);
     std::ofstream motion(std::string(argv[2])+".motion.ppm", std::ios::binary);
     motion << "P6\n" << tileW*columns << ' ' << tileH*(frames/columns) << "\n255\n";
     motion.write(sheet.data(), sheet.size());

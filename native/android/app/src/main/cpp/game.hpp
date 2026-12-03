@@ -22,6 +22,7 @@ struct PlayerState {
     double bob = 0;         // Vertical offset in scene units.
     bool grounded = true;
     double lastLand = -1e9, lastStep = -1e9;  // Simulation seconds since reset.
+    double landImpact = 0;  // Normalized vertical speed at last contact.
 };
 
 struct Beacon {
@@ -43,6 +44,8 @@ public:
     void step(const GameInput& input, double dt);
 
     const PlayerState& player() const { return player_; }
+    double surfaceY() const { return groundAt(player_.x); }
+    double aboveGround() const { return surfaceY() + anchorOffset_ - player_.y; }
     const std::array<Beacon, 3>& beacons() const { return beacons_; }
     bool won() const { return won_; }
 

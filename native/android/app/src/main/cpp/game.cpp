@@ -12,9 +12,11 @@ constexpr double wadingBed = sceneHeight - 24;
 constexpr int leftEdge = 78;  // The alder hides the bank farther left.
 constexpr int rightEdge = sceneWidth - 14;
 constexpr double beaconX[] = {103, 240, 458};
-constexpr double runSpeed = 78;
-constexpr double wadeSpeed = 39;
-constexpr double gravity = 500;
+constexpr double runSpeed = 64;
+constexpr double wadeSpeed = 32;
+constexpr double riseGravity = 500;
+constexpr double fallGravity = 850;
+constexpr double maxFall = 305;
 constexpr double maxStep = 2;  // Small silhouette irregularities are walkable.
 constexpr double pi = 3.14159265358979323846;
 
@@ -95,8 +97,9 @@ void Game::tick(double move, bool jumpHeld) {
     const double depth = std::max(0.0, p.y - anchorOffset_ - waterline);
     const double wet = std::clamp(depth / (wadingBed - waterline), 0.0, 1.0);
     const double speed = runSpeed + (wadeSpeed - runSpeed) * wet;
-    const double accel = move == 0 ? (p.grounded ? 420 : 100)
-                                   : (p.grounded ? 420 - 210 * wet : 230);
+    // A deliberate launch, a planted stop, and less steering once airborne.
+    const double accel = !p.grounded ? (move == 0 ? 35 : 135)
+        : move == 0 ? 560 : p.vx * move < 0 ? 470 : 295 - 125 * wet;
     p.vx = approach(p.vx, move * speed, accel * tickSeconds);
     // Keep the silhouette facing the direction of travel while braking.
     if (std::abs(p.vx) > 2) p.facing = p.vx > 0 ? 1 : -1;
@@ -126,11 +129,13 @@ void Game::tick(double move, bool jumpHeld) {
         p.y = floor;
     } else {
         p.grounded = false;
-        p.vy = std::min(p.vy + gravity * tickSeconds, 260.0);
+        const double gravity = p.vy < 0 && jumpHeld ? riseGravity : fallGravity;
+        p.vy = std::min(p.vy + gravity * tickSeconds, maxFall);
         p.y += p.vy * tickSeconds;
         if (p.y >= floor) {
             p.y = floor;
             if (p.vy >= 0) {
+                p.landImpact = std::clamp((p.vy - 45) / 175, 0.0, 1.0);
                 p.vy = 0;
                 p.grounded = true;
                 p.lastLand = now;
@@ -157,6 +162,7 @@ void Game::updateAnimation(double distance) {
     }
 
     constexpr double stride = 13;  // Match the planted boot's travel across a half-cycle.
+    if (distance == 0) gait_ = 0;
     const double nextGait = gait_ + distance;
     if (std::floor(nextGait / stride) > std::floor(gait_ / stride)) {
         p.lastStep = ticks_ * tickSeconds;
