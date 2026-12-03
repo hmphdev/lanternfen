@@ -1,9 +1,9 @@
 # Lanternfen — Rainlight
 
-A playable Android slice set in a rain-soaked ravine. At the title screen, answer three questions to choose Alder Shelter, Rainlight Bank, or Falls Crossing as your starting point. You can also skip the questions and start at the bank. From anywhere, guide Veyr to the three unlit waylights. A light catches when Veyr gets close. Rekindle all three to finish and unlock a replay. Android Back returns to the title.
+A playable Android slice set in a rain-soaked ravine. At the title screen, answer three questions so the online LLM guide can choose Alder Shelter, Rainlight Bank, or Falls Crossing as your starting point. A valid response from the guide is required for every new crossing. From anywhere, guide Veyr to the three unlit waylights. A light catches when Veyr gets close. Rekindle all three to finish. Return to the title to begin another crossing.
 
 - **Touch:** Hold the left/right arrows to move. Tap the up arrow for a short hop or hold it to jump higher. Movement and jumping work together.
-- **Keyboard:** Left/right arrows or A/D to move; Space, Up, or W to jump. Press R at the ending to replay.
+- **Keyboard:** Left/right arrows or A/D to move; Space, Up, or W to jump. Press R at the ending to return to the title.
 - **Camera:** Pinch on the scene to zoom from 1× to 4×, drag when zoomed in, and double-tap to reset. Moving or jumping returns to the overview. There are no pause or zoom buttons.
 - **Reduced motion:** The system setting freezes ambient animation and hides falling particles without stopping platforming. Backgrounding the app suspends gameplay and clears held controls.
 
@@ -20,7 +20,8 @@ Use Flutter **3.38.5** (Dart 3.10), a JDK 17 or 21, and a supported Android buil
 ```sh
 flutter pub get
 flutter analyze
-flutter build apk --release --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64 \
+  --dart-define=LANTERNFEN_ROUTE_URL=https://your-host.example/route
 "$ANDROID_HOME/build-tools/36.0.0/zipalign" -P 16 -f 4 \
   build/app/outputs/flutter-apk/app-release.apk build/Lanternfen-unsigned.apk
 APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner" \
@@ -29,7 +30,7 @@ adb install -r build/Lanternfen.apk
 adb shell am start -n dev.lanternfen.preview/.MainActivity
 ```
 
-Public GitHub Actions builds and uploads an **unsigned release**. Sign that aligned artifact on the trusted machine with `tools/sign_release.sh`; the workflow never receives the key. Back up both files in `~/.config/lanternfen-signing/` securely and never commit them. The script checks the persistent certificate fingerprint. Android updates require that same certificate, the same application ID, and a version code that does not go backward.
+GitHub Actions uploads an **unsigned release** only when the repository has a guide URL configured. Without the URL, CI verifies the build but does not publish an unplayable APK. Sign that aligned artifact on the trusted machine with `tools/sign_release.sh`; the workflow never receives the key. Back up both files in `~/.config/lanternfen-signing/` securely and never commit them. The script checks the persistent certificate fingerprint. Android updates require that same certificate, the same application ID, and a version code that does not go backward.
 
 GitHub Actions runs the C++ gameplay and renderer tests, a host benchmark, Dart analysis, and the ARM64 Android build. The C++ checks can also be run without Flutter, Java, or the Android SDK:
 
@@ -39,9 +40,9 @@ BENCHMARK=1 ./tests/check_renderer.sh /tmp/rainlight.ppm
 
 The optional output is a three-frame RGB storyboard (idle, walking, and jumping). The tests exercise movement, variable jumps, wading, waylight progression, replay, deterministic rendering, opaque RGBA output, row stride, and unfiltered landscape crops.
 
-## Optional LLM guide
+## Required LLM guide
 
-Without configuration the opening questions work offline. With a guide URL, the first question offers an **off-by-default** switch that sends only the three predefined choices. The model may select `west`, `bank`, or `east`; it does not control coordinates or generate in-game text. An invalid result or timeout falls back to the offline choice.
+The game sends only the three predefined choices. The model may select `west`, `bank`, or `east`; it does not control coordinates or generate in-game text. There is no offline start or skip option. If the guide times out, is unreachable, or returns an invalid result, play stays locked and the player can retry with the same answers. Once a crossing starts, gameplay itself does not need any further model calls.
 
 1. On your server, set `OPENAI_API_KEY` and `LANTERNFEN_MODEL`, then run `python3 tools/route_server.py` from `native/`. The model must support the OpenAI Chat Completions API and `max_completion_tokens`. For a compatible provider, set `OPENAI_BASE_URL` to its HTTPS API base URL. Keep credentials on the server, never in a Flutter define.
 2. The service binds to `127.0.0.1:8080`. Place it behind a trusted HTTPS reverse proxy that forwards `POST /route`. Set rate and concurrency limits and a provider spending limit before allowing public access. The sample server does not implement authentication or rate limiting.

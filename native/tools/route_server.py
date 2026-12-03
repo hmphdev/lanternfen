@@ -1,4 +1,4 @@
-"""Optional Lanternfen route service for a private HTTPS reverse proxy."""
+"""Lanternfen's required route service, intended for an HTTPS reverse proxy."""
 
 import json
 import os

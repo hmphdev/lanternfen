@@ -196,7 +196,7 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     final key = event.logicalKey;
     if (_won && key == LogicalKeyboardKey.keyR && event is KeyDownEvent) {
-      _restart();
+      _returnToTitle();
       return KeyEventResult.handled;
     }
     if (_won ||
@@ -227,12 +227,6 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
     await _opened;
     await _command('close');
     if (mounted) widget.onTitle();
-  }
-
-  void _restart() {
-    _clearInput();
-    _resetCamera();
-    _command('restart');
   }
 
   void _resetCamera() {
@@ -365,24 +359,12 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
             'Every lantern burns again.',
             style: TextStyle(color: _ink, fontSize: 13),
           ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              TextButton(
-                onPressed: _restart,
-                child: const Text(
-                  'Walk again',
-                  style: TextStyle(color: Color(0xffffc87f)),
-                ),
-              ),
-              TextButton(
-                onPressed: _returnToTitle,
-                child: const Text(
-                  'Title screen',
-                  style: TextStyle(color: _ink),
-                ),
-              ),
-            ],
+          TextButton(
+            onPressed: _returnToTitle,
+            child: const Text(
+              'Return to title',
+              style: TextStyle(color: Color(0xffffc87f)),
+            ),
           ),
         ],
       ),

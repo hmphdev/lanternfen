@@ -34,7 +34,13 @@ const crossingQuestions = [
   }),
 ];
 
-final routeEndpoint = _configuredEndpoint();
+final _routeEndpoint = _configuredEndpoint();
+
+enum RouteFailure implements Exception {
+  notConfigured,
+  invalidAnswers,
+  unavailable,
+}
 
 Uri? _configuredEndpoint() {
   final uri = Uri.tryParse(
@@ -44,60 +50,40 @@ Uri? _configuredEndpoint() {
       uri.scheme != 'https' ||
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
+      uri.path.isEmpty ||
       uri.hasQuery ||
-      uri.hasFragment)
+      uri.hasFragment) {
     return null;
+  }
   return uri;
 }
 
-Origin _offline(List<String> answers) {
-  const scores = {
-    'shelter': 0,
-    'wait': 0,
-    'memory': 0,
-    'water': 1,
-    'watch': 1,
-    'rhythm': 1,
-    'distance': 2,
-    'act': 2,
-    'wonder': 2,
-  };
-  // The first answer breaks ties; the next two can agree to change the start.
-  final first = scores[answers[0]] ?? 1;
-  final second = scores[answers[1]];
-  final third = scores[answers[2]];
-  return Origin.values[second != null && second == third ? second : first];
-}
-
-Future<({Origin origin, bool usedEnquiry})> chooseOrigin(
-  List<String> answers, {
-  required bool online,
-}) async {
+Future<Origin> chooseOrigin(List<String> answers) async {
   if (answers.length != crossingQuestions.length) {
-    return (origin: Origin.bank, usedEnquiry: false);
+    throw RouteFailure.invalidAnswers;
   }
   for (var i = 0; i < answers.length; ++i) {
     if (!crossingQuestions[i].choices.containsKey(answers[i])) {
-      return (origin: Origin.bank, usedEnquiry: false);
+      throw RouteFailure.invalidAnswers;
     }
   }
-  final endpoint = routeEndpoint;
-  if (online && endpoint != null) {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
-    try {
-      final origin = await _request(
-        client,
-        endpoint,
-        answers,
-      ).timeout(const Duration(seconds: 6));
-      if (origin != null) return (origin: origin, usedEnquiry: true);
-    } on Exception {
-      // A bad reply or timeout never blocks the start of the game.
-    } finally {
-      client.close(force: true);
-    }
+  final endpoint = _routeEndpoint;
+  if (endpoint == null) throw RouteFailure.notConfigured;
+
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  try {
+    final origin = await _request(
+      client,
+      endpoint,
+      answers,
+    ).timeout(const Duration(seconds: 6));
+    if (origin != null) return origin;
+  } on Exception {
+    throw RouteFailure.unavailable;
+  } finally {
+    client.close(force: true);
   }
-  return (origin: _offline(answers), usedEnquiry: false);
+  throw RouteFailure.unavailable;
 }
 
 Future<Origin?> _request(

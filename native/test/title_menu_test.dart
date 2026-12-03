@@ -1,66 +1,113 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lanternfen_preview/route_choice.dart';
 import 'package:lanternfen_preview/title_menu.dart';
 
+const answers = ['distance', 'act', 'wonder'];
+
+Future<void> press(WidgetTester tester, String label) async {
+  final target = find.text(label);
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pump();
+}
+
+Future<void> answerQuestions(WidgetTester tester) async {
+  await press(tester, 'Begin the crossing');
+  await press(tester, 'The falls, far across the ravine');
+  await press(tester, 'Keep walking before it goes out');
+  await press(tester, 'A question with no answer yet');
+}
+
 void main() {
-  test('offline choice can select each known origin', () async {
-    const routes = {
-      Origin.west: ['shelter', 'wait', 'memory'],
-      Origin.bank: ['water', 'watch', 'rhythm'],
-      Origin.east: ['distance', 'act', 'wonder'],
-    };
-    for (final entry in routes.entries) {
-      final result = await chooseOrigin(entry.value, online: false);
-      expect(result.origin, entry.key);
-      expect(result.usedEnquiry, isFalse);
-    }
-    final mixed = await chooseOrigin([
-      'shelter',
-      'act',
-      'wonder',
-    ], online: false);
-    expect(mixed.origin, Origin.east);
-    final invalid = await chooseOrigin([
-      'distance',
-      'shelter',
-      'wonder',
-    ], online: true);
-    expect(invalid.origin, Origin.bank);
-    expect(invalid.usedEnquiry, isFalse);
+  test('without guide configuration there is no local origin', () async {
+    await expectLater(
+      chooseOrigin(answers),
+      throwsA(RouteFailure.notConfigured),
+    );
+    await expectLater(
+      chooseOrigin(['distance', 'shelter', 'wonder']),
+      throwsA(RouteFailure.invalidAnswers),
+    );
   });
 
-  testWidgets('title asks three questions, then offers the selected origin', (
+  testWidgets('title waits for the guide and honors its choice', (
+    tester,
+  ) async {
+    final guide = Completer<Origin>();
+    Origin? entered;
+    var requests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TitleMenu(
+          onEnter: (origin) => entered = origin,
+          askGuide: (submitted) {
+            expect(submitted, answers);
+            ++requests;
+            return guide.future;
+          },
+        ),
+      ),
+    );
+    expect(find.text('Start at Rainlight Bank'), findsNothing);
+    expect(requests, 0);
+    await answerQuestions(tester);
+    expect(requests, 1);
+    expect(find.text('THE FEN IS LISTENING'), findsOneWidget);
+    expect(find.text('Enter the fen'), findsNothing);
+
+    // The guide's choice need not match what a local rule would pick.
+    guide.complete(Origin.west);
+    await tester.pumpAndSettle();
+    expect(find.text('Alder Shelter'), findsOneWidget);
+    expect(entered, isNull);
+    await press(tester, 'Enter the fen');
+    expect(entered, Origin.west);
+  });
+
+  testWidgets('a failed guide call blocks play and retries the same answers', (
     tester,
   ) async {
     Origin? entered;
+    var requests = 0;
     await tester.pumpWidget(
-      MaterialApp(home: TitleMenu(onEnter: (origin) => entered = origin)),
+      MaterialApp(
+        home: TitleMenu(
+          onEnter: (origin) => entered = origin,
+          askGuide: (submitted) async {
+            expect(submitted, answers);
+            if (++requests == 1) throw RouteFailure.unavailable;
+            return Origin.east;
+          },
+        ),
+      ),
     );
-
-    Future<void> press(String label) async {
-      final target = find.text(label);
-      await tester.ensureVisible(target);
-      await tester.tap(target);
-      await tester.pumpAndSettle();
-    }
-
-    await press('Begin the crossing');
-    await press('The falls, far across the ravine');
-    await press('Keep walking before it goes out');
-    await press('A question with no answer yet');
-    expect(find.text('Falls Crossing'), findsOneWidget);
+    await answerQuestions(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter the fen'), findsNothing);
     expect(entered, isNull);
-    await press('Enter the fen');
+    await press(tester, 'Ask again');
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.text('Falls Crossing'), findsOneWidget);
+    await press(tester, 'Enter the fen');
     expect(entered, Origin.east);
   });
 
-  testWidgets('title can skip the questions', (tester) async {
-    Origin? entered;
+  testWidgets('a build with no guide configured cannot start', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(home: TitleMenu(onEnter: (origin) => entered = origin)),
+      MaterialApp(
+        home: TitleMenu(
+          onEnter: (_) => fail('An unconfigured game cannot be entered'),
+        ),
+      ),
     );
-    await tester.tap(find.text('Start at Rainlight Bank'));
-    expect(entered, Origin.bank);
+    await answerQuestions(tester);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('no guide configured'), findsOneWidget);
+    expect(find.text('Enter the fen'), findsNothing);
+    expect(find.text('Ask again'), findsNothing);
   });
 }

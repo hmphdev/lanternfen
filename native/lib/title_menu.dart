@@ -3,9 +3,14 @@ import 'package:flutter/material.dart';
 import 'route_choice.dart';
 
 class TitleMenu extends StatefulWidget {
-  const TitleMenu({super.key, required this.onEnter});
+  const TitleMenu({
+    super.key,
+    required this.onEnter,
+    this.askGuide = chooseOrigin,
+  });
 
   final void Function(Origin) onEnter;
+  final Future<Origin> Function(List<String>) askGuide;
 
   @override
   State<TitleMenu> createState() => _TitleMenuState();
@@ -17,36 +22,44 @@ class _TitleMenuState extends State<TitleMenu> {
   final List<String> _answers = [];
   bool _asking = false;
   bool _loading = false;
-  bool _online = false;
   Origin? _origin;
-  bool _usedEnquiry = false;
+  RouteFailure? _failure;
 
-  Future<void> _answer(String choice) async {
+  void _answer(String choice) {
     if (_loading || _answers.length >= crossingQuestions.length) return;
+    setState(() => _answers.add(choice));
+    if (_answers.length == crossingQuestions.length) _requestOrigin();
+  }
+
+  Future<void> _requestOrigin() async {
+    if (_loading || _answers.length != crossingQuestions.length) return;
     setState(() {
-      _answers.add(choice);
-      _loading = _answers.length == crossingQuestions.length;
+      _loading = true;
+      _failure = null;
     });
-    if (!_loading) return;
-    final result = await chooseOrigin(
-      List.unmodifiable(_answers),
-      online: _online,
-    );
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _origin = result.origin;
-      _usedEnquiry = result.usedEnquiry;
-    });
+    try {
+      final origin = await widget.askGuide(List.unmodifiable(_answers));
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _origin = origin;
+      });
+    } on RouteFailure catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failure = failure;
+      });
+    }
   }
 
   void _back() {
     setState(() {
-      final hadOrigin = _origin != null;
       _origin = null;
+      _failure = null;
       if (_answers.isNotEmpty) {
         _answers.removeLast();
-      } else if (!hadOrigin) {
+      } else {
         _asking = false;
       }
     });
@@ -96,12 +109,9 @@ class _TitleMenuState extends State<TitleMenu> {
         _label('R A I N L I G H T'),
         const SizedBox(height: 24),
         _action('Begin the crossing', () => setState(() => _asking = true)),
-        TextButton(
-          onPressed: () => widget.onEnter(Origin.bank),
-          child: const Text(
-            'Start at Rainlight Bank',
-            style: TextStyle(color: _gold),
-          ),
+        const SizedBox(height: 12),
+        _line(
+          'The online guide chooses where you begin from your three answers. An internet connection is required.',
         ),
       ];
     }
@@ -110,6 +120,28 @@ class _TitleMenuState extends State<TitleMenu> {
         _label('THE FEN IS LISTENING'),
         const SizedBox(height: 18),
         const CircularProgressIndicator(color: _gold),
+      ];
+    }
+    final failure = _failure;
+    if (failure != null) {
+      return [
+        _heading('The guide hasn’t answered'),
+        const SizedBox(height: 8),
+        _line(switch (failure) {
+          RouteFailure.notConfigured =>
+            'This build has no guide configured. A configured build is required to play.',
+          RouteFailure.invalidAnswers =>
+            'The guide needs three valid answers. Go back and check your choices.',
+          RouteFailure.unavailable =>
+            'Your answers are saved here. Check your connection and try again.',
+        }),
+        const SizedBox(height: 15),
+        if (failure == RouteFailure.unavailable)
+          _action('Ask again', _requestOrigin),
+        TextButton(
+          onPressed: _back,
+          child: const Text('Back', style: TextStyle(color: _gold)),
+        ),
       ];
     }
     final origin = _origin;
@@ -125,15 +157,7 @@ class _TitleMenuState extends State<TitleMenu> {
           Origin.east =>
             'You begin on the far shore, within earshot of the falls.',
         }),
-        if (_online)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _line(
-              _usedEnquiry
-                  ? 'Chosen by the online guide.'
-                  : 'Chosen offline; the guide did not reply.',
-            ),
-          ),
+
         const SizedBox(height: 15),
         _action('Enter the fen', () => widget.onEnter(origin)),
         TextButton(
@@ -155,20 +179,7 @@ class _TitleMenuState extends State<TitleMenu> {
           padding: const EdgeInsets.only(bottom: 5),
           child: _action(entry.value, () => _answer(entry.key)),
         ),
-      if (routeEndpoint != null && _answers.isEmpty)
-        SwitchListTile(
-          value: _online,
-          activeThumbColor: _gold,
-          onChanged: (value) => setState(() => _online = value),
-          title: const Text(
-            'Ask the online guide',
-            style: TextStyle(color: _ink),
-          ),
-          subtitle: const Text(
-            'Sends your three choices to the configured guide. Off by default.',
-            style: TextStyle(color: Color(0xffadb9b5), fontSize: 12),
-          ),
-        ),
+
       TextButton(
         onPressed: _back,
         child: const Text('Back', style: TextStyle(color: _gold)),

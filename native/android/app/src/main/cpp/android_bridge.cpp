@@ -17,17 +17,16 @@ struct WindowDeleter {
 struct Preview {
     Preview(std::unique_ptr<ANativeWindow, WindowDeleter> surface, std::vector<std::uint8_t> art,
             rainlight::Origin start)
-        : window(std::move(surface)), origin(start), scene(initGame(std::move(art))) {}
+        : window(std::move(surface)), scene(initGame(std::move(art), start)) {}
 
-    std::vector<std::uint8_t> initGame(std::vector<std::uint8_t> art) {
+    std::vector<std::uint8_t> initGame(std::vector<std::uint8_t> art, rainlight::Origin start) {
         game.setTerrain(art.data() + rainlight::width*rainlight::height*4);
-        game.reset(origin);
+        game.reset(start);
         return art;
     }
 
     std::unique_ptr<ANativeWindow, WindowDeleter> window;
     rainlight::Game game;
-    rainlight::Origin origin;
     rainlight::Scene scene;
     rainlight::CoverViewport viewport;
     std::vector<std::uint8_t> frame;
@@ -40,7 +39,8 @@ Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobject surface, jbyteArray pixels, jint start) {
-    if (!surface || !pixels || env->GetArrayLength(pixels) != static_cast<jsize>(rainlight::assetSize)) return 0;
+    if (!surface || !pixels || start < 0 || start > 2 ||
+        env->GetArrayLength(pixels) != static_cast<jsize>(rainlight::assetSize)) return 0;
     try {
         std::unique_ptr<ANativeWindow, WindowDeleter> window(ANativeWindow_fromSurface(env, surface));
         if (!window || ANativeWindow_setBuffersGeometry(window.get(), rainlight::width, rainlight::height, WINDOW_FORMAT_RGBA_8888) != 0) return 0;
@@ -85,13 +85,10 @@ Java_dev_lanternfen_preview_MainActivity_nativeConfigure(JNIEnv*, jobject, jlong
 
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong handle, jdouble dt, jint move,
-       jboolean jumpHeld, jboolean jumpPressed, jboolean reducedMotion, jboolean restart) {
+       jboolean jumpHeld, jboolean jumpPressed, jboolean reducedMotion) {
     auto* p = preview(handle);
     if (!p) return -1;
-    if (restart) {
-        p->game.reset(p->origin);
-        p->seconds = 0;
-    } else if (dt > 0) {
+    if (dt > 0) {
         rainlight::GameInput input{};
         input.moveX = move;
         input.jumpHeld = jumpHeld;

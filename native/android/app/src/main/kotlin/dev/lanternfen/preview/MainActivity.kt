@@ -29,7 +29,7 @@ class MainActivity : FlutterActivity() {
     private external fun nativeConfigure(handle: Long, width: Int, height: Int,
                                          zoom: Double, centerX: Double, centerY: Double): Boolean
     private external fun nativeDraw(handle: Long, dt: Double, move: Int, jumpHeld: Boolean,
-                                    jumpPressed: Boolean, reducedMotion: Boolean, restart: Boolean): Int
+                                    jumpPressed: Boolean, reducedMotion: Boolean): Int
     private external fun nativeDestroy(handle: Long)
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -40,8 +40,9 @@ class MainActivity : FlutterActivity() {
                     "open" -> try {
                         val origin = when (call.arguments) {
                             "west" -> 0
+                            "bank" -> 1
                             "east" -> 2
-                            else -> 1
+                            else -> error("A valid starting point from the guide is required.")
                         }
                         result.success(open(engine.renderer, origin))
                     } catch (e: Exception) {
@@ -69,10 +70,6 @@ class MainActivity : FlutterActivity() {
                     "setInput" -> {
                         if (foreground) session?.setInput(call.argument<Int>("move") ?: 0,
                                                           call.argument<Boolean>("jump") == true)
-                        result.success(null)
-                    }
-                    "restart" -> {
-                        session?.restart()
                         result.success(null)
                     }
                     "close" -> {
@@ -175,7 +172,6 @@ class MainActivity : FlutterActivity() {
         private var move = 0
         private var jumpHeld = false
         private var jumpPending = false
-        private var restartPending = false
         private var resumeGeneration = 0
 
         fun start() = renderer.start()
@@ -204,8 +200,6 @@ class MainActivity : FlutterActivity() {
             if (held && !jumpHeld) jumpPending = true
             jumpHeld = held
         }
-
-        fun restart() = synchronized(inputLock) { restartPending = true }
 
         fun close() {
             running = false
@@ -236,7 +230,6 @@ class MainActivity : FlutterActivity() {
                     val direction: Int
                     val held: Boolean
                     val pressed: Boolean
-                    val restart: Boolean
                     synchronized(inputLock) {
                         val ticking = active && previousTick != 0L && generation == resumeGeneration
                         dt = if (ticking) ((now - previousTick) / 1e9).coerceIn(0.0, .05) else 0.0
@@ -246,10 +239,8 @@ class MainActivity : FlutterActivity() {
                         held = jumpHeld
                         pressed = ticking && jumpPending
                         if (pressed) jumpPending = false
-                        restart = restartPending
-                        restartPending = false
                     }
-                    val progress = nativeDraw(handle, dt, direction, held, pressed, reducedMotion, restart)
+                    val progress = nativeDraw(handle, dt, direction, held, pressed, reducedMotion)
                     firstFrame = progress < 0
                     if (progress >= 0 && progress != lastProgress) {
                         lastProgress = progress
