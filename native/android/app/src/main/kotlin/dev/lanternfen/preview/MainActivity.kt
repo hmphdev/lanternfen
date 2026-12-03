@@ -2,7 +2,7 @@ package dev.lanternfen.preview
 
 import android.content.res.Configuration
 import android.os.Build
-import android.os.SystemClock
+import java.util.concurrent.locks.LockSupport
 import android.view.Surface
 import android.view.View
 import android.view.WindowInsets
@@ -17,19 +17,19 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var session: Session? = null
     private var foreground = false
-    private var playing = true
 
     companion object {
         private const val WIDTH = 1440
         private const val HEIGHT = 810
-        private const val FRAME_MS = 32L
+        private const val FRAME_NS = 1_000_000_000L / 60
         init { System.loadLibrary("rainlight") }
     }
 
-    private external fun nativeCreate(surface: Surface, pixels: ByteArray): Long
+    private external fun nativeCreate(surface: Surface, pixels: ByteArray, origin: Int): Long
     private external fun nativeConfigure(handle: Long, width: Int, height: Int,
                                          zoom: Double, centerX: Double, centerY: Double): Boolean
-    private external fun nativeDraw(handle: Long, seconds: Double): Boolean
+    private external fun nativeDraw(handle: Long, dt: Double, move: Int, jumpHeld: Boolean,
+                                    jumpPressed: Boolean, reducedMotion: Boolean): Long
     private external fun nativeDestroy(handle: Long)
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -38,7 +38,13 @@ class MainActivity : FlutterActivity() {
             bridge.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> try {
-                        result.success(open(engine.renderer))
+                        val origin = when (call.arguments) {
+                            "west" -> 0
+                            "bank" -> 1
+                            "east" -> 2
+                            else -> error("A valid starting point from the guide is required.")
+                        }
+                        result.success(open(engine.renderer, origin))
                     } catch (e: Exception) {
                         result.error("PREVIEW_INIT", e.message, null)
                     }
@@ -51,15 +57,24 @@ class MainActivity : FlutterActivity() {
                         val current = session
                         if (width in 1..4096 && height in 1..4096 && zoom in 1.0..4.0 &&
                             x in 0.0..1.0 && y in 0.0..1.0 && current != null) {
-                            current.viewport = Viewport(width, height, zoom, x, y)
+                            current.setViewport(Viewport(width, height, zoom, x, y))
                             result.success(null)
                         } else {
                             result.error("PREVIEW_VIEWPORT", "Invalid Rainlight viewport.", null)
                         }
                     }
-                    "setPlaying" -> {
-                        playing = call.argument<Boolean>("playing") ?: true
-                        session?.active = foreground && playing
+                    "setReducedMotion" -> {
+                        session?.reducedMotion = call.arguments == true
+                        result.success(null)
+                    }
+                    "setInput" -> {
+                        if (foreground) session?.setInput(call.argument<Int>("move") ?: 0,
+                                                          call.argument<Boolean>("jump") == true)
+                        result.success(null)
+                    }
+                    "close" -> {
+                        session?.close()
+                        session = null
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -68,19 +83,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun open(registry: TextureRegistry): Long {
+    private fun open(registry: TextureRegistry, origin: Int): Long {
         session?.let { return it.entry.id() }
         val art = assets.open("rainlight.rgba").use { it.readBytes() }
         val entry = registry.createSurfaceTexture()
         entry.surfaceTexture().setDefaultBufferSize(WIDTH, HEIGHT)
         val surface = Surface(entry.surfaceTexture())
-        val handle = nativeCreate(surface, art)
+        val handle = nativeCreate(surface, art, origin)
         if (handle == 0L) {
             surface.release()
             entry.release()
             error("Could not initialize the Rainlight surface.")
         }
-        session = Session(entry, surface, handle).also { it.active = foreground && playing; it.start() }
+        session = Session(entry, surface, handle).also { it.setActive(foreground); it.start() }
         return entry.id()
     }
 
@@ -126,12 +141,12 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         applyFullscreen()
         foreground = true
-        session?.active = playing
+        session?.setActive(true)
     }
 
     override fun onPause() {
         foreground = false
-        session?.active = false
+        session?.setActive(false)
         super.onPause()
     }
 
@@ -148,40 +163,102 @@ class MainActivity : FlutterActivity() {
 
     private inner class Session(val entry: TextureRegistry.SurfaceTextureEntry,
                                 val surface: Surface, val handle: Long) {
-        @Volatile var active = false
-        @Volatile var viewport = Viewport()
+        @Volatile private var active = false
+        @Volatile private var viewport = Viewport()
         @Volatile private var running = true
+        @Volatile var reducedMotion = false
         private val renderer = Thread(::render, "Rainlight renderer")
+        private val inputLock = Any()
+        private var move = 0
+        private var jumpHeld = false
+        private var jumpPending = false
+        private var resumeGeneration = 0
 
         fun start() = renderer.start()
 
+        fun setActive(value: Boolean) {
+            synchronized(inputLock) {
+                if (active != value) resumeGeneration++
+                if (!value) {
+                    move = 0
+                    jumpHeld = false
+                    jumpPending = false
+                }
+                active = value
+            }
+            LockSupport.unpark(renderer)
+        }
+
+        fun setViewport(value: Viewport) {
+            viewport = value
+            // While playing, coalesce pinch updates into the next frame.
+            if (!active) LockSupport.unpark(renderer)
+        }
+
+        fun setInput(direction: Int, held: Boolean) = synchronized(inputLock) {
+            move = direction.coerceIn(-1, 1)
+            if (held && !jumpHeld) jumpPending = true
+            jumpHeld = held
+        }
+
         fun close() {
             running = false
+            LockSupport.unpark(renderer)
             entry.release()
         }
 
         private fun render() {
-            var sceneMs = 0L
             var previousTick = 0L
-            var firstFrame = true
+            var lastProgress = Long.MIN_VALUE
             var applied = Viewport()
+            var firstFrame = true
+            var generation = -1
             try {
                 while (running) {
-                    val now = SystemClock.uptimeMillis()
+                    val now = System.nanoTime()
                     val requested = viewport
-                    if (requested != applied && nativeConfigure(handle, requested.width, requested.height,
-                                                               requested.zoom, requested.x, requested.y)) {
-                        applied = requested
-                        firstFrame = true
-                    }
-                    if (active || firstFrame) {
-                        if (active && previousTick > 0) sceneMs += (now - previousTick).coerceAtMost(100L)
-                        firstFrame = !nativeDraw(handle, sceneMs / 1000.0)
-                        previousTick = if (active) now else 0L
-                    } else {
+                    if (!active && !firstFrame && requested == applied) {
                         previousTick = 0L
+                        LockSupport.park()
+                        continue
                     }
-                    SystemClock.sleep((FRAME_MS - (SystemClock.uptimeMillis() - now)).coerceAtLeast(1L))
+                    if (requested != applied && nativeConfigure(handle, requested.width, requested.height,
+                                                                 requested.zoom, requested.x, requested.y)) {
+                        applied = requested
+                    }
+                    val dt: Double
+                    val direction: Int
+                    val held: Boolean
+                    val pressed: Boolean
+                    synchronized(inputLock) {
+                        val ticking = active && previousTick != 0L && generation == resumeGeneration
+                        dt = if (ticking) ((now - previousTick) / 1e9).coerceIn(0.0, .05) else 0.0
+                        previousTick = if (active) now else 0L
+                        generation = resumeGeneration
+                        direction = move
+                        held = jumpHeld
+                        pressed = ticking && jumpPending
+                        if (pressed) jumpPending = false
+                    }
+                    val progress = nativeDraw(handle, dt, direction, held, pressed, reducedMotion)
+                    firstFrame = progress == Long.MIN_VALUE
+                    if (!firstFrame && progress != lastProgress) {
+                        lastProgress = progress
+                        val flags = progress.toInt() and 0xff
+                        val waylights = flags and 7
+                        runOnUiThread {
+                            if (session === this@Session) channel?.invokeMethod("progress", mapOf(
+                                "chunk" to (progress shr 8), "waylights" to waylights,
+                                "lit" to Integer.bitCount(waylights), "total" to 3,
+                                "won" to ((flags and 8) != 0), "waymark" to ((flags and 16) != 0),
+                                "waymarkLit" to ((flags and 32) != 0),
+                                "streamed" to ((flags and 64) != 0), "water" to ((flags and 128) != 0)))
+                        }
+                    }
+                    if (active || firstFrame || requested != applied) {
+                        val wait = FRAME_NS - (System.nanoTime() - now)
+                        if (wait > 0) LockSupport.parkNanos(wait)
+                    }
                 }
             } finally {
                 nativeDestroy(handle)

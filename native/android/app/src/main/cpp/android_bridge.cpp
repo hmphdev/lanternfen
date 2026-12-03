@@ -1,9 +1,13 @@
 #include "rainlight.hpp"
+#include "game.hpp"
 
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -12,26 +16,42 @@ struct WindowDeleter {
     void operator()(ANativeWindow* window) const { ANativeWindow_release(window); }
 };
 struct Preview {
+    Preview(std::unique_ptr<ANativeWindow, WindowDeleter> surface, std::vector<std::uint8_t> art,
+            rainlight::Origin start)
+        : window(std::move(surface)), scene(initGame(std::move(art), start)) {}
+
+    std::vector<std::uint8_t> initGame(std::vector<std::uint8_t> art, rainlight::Origin start) {
+        game.setTerrain(art.data() + rainlight::width*rainlight::height*4);
+        game.reset(start);
+        return art;
+    }
+
     std::unique_ptr<ANativeWindow, WindowDeleter> window;
+    rainlight::Game game;
     rainlight::Scene scene;
     rainlight::CoverViewport viewport;
     std::vector<std::uint8_t> frame;
     int width = rainlight::width, height = rainlight::height;
     bool mapped = false;
+    double seconds = 0;
 };
 Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
+constexpr jlong invalidFrame = std::numeric_limits<jlong>::min();
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobject surface, jbyteArray pixels) {
-    if (!surface || !pixels || env->GetArrayLength(pixels) != static_cast<jsize>(rainlight::assetSize)) return 0;
+Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobject surface, jbyteArray pixels, jint start) {
+    if (!surface || !pixels || start < 0 || start > 2 ||
+        env->GetArrayLength(pixels) != static_cast<jsize>(rainlight::assetSize)) return 0;
     try {
         std::unique_ptr<ANativeWindow, WindowDeleter> window(ANativeWindow_fromSurface(env, surface));
         if (!window || ANativeWindow_setBuffersGeometry(window.get(), rainlight::width, rainlight::height, WINDOW_FORMAT_RGBA_8888) != 0) return 0;
         std::vector<std::uint8_t> art(rainlight::assetSize);
         env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(art.size()), reinterpret_cast<jbyte*>(art.data()));
         if (env->ExceptionCheck()) return 0;
-        return reinterpret_cast<jlong>(new Preview{std::move(window), rainlight::Scene(std::move(art)), {}, {}});
+        const auto origin = start == 0 ? rainlight::Origin::west :
+                            start == 2 ? rainlight::Origin::east : rainlight::Origin::bank;
+        return reinterpret_cast<jlong>(new Preview(std::move(window), std::move(art), origin));
     } catch (...) {
         return 0;
     }
@@ -43,9 +63,15 @@ Java_dev_lanternfen_preview_MainActivity_nativeConfigure(JNIEnv*, jobject, jlong
     auto* p = preview(handle);
     if (!p) return JNI_FALSE;
     try {
+        // Bound software fill and SurfaceTexture bandwidth on high-DPI
+        // devices. Flutter presents the result with nearest filtering.
+        if (width < 1 || height < 1 || width > 4096 || height > 4096) return JNI_FALSE;
+        const double density = std::min(1.0, std::sqrt((1600.0*900)/(double(width)*height)));
+        width = std::max(1, int(std::round(width*density)));
+        height = std::max(1, int(std::round(height*density)));
         const bool mapped = width != rainlight::width || height != rainlight::height || zoom != 1;
         rainlight::CoverViewport viewport;
-        if (mapped && !viewport.resize(width, height, zoom, centerX, centerY)) return JNI_FALSE;
+        if (mapped && !viewport.resize(width, height, zoom, centerX, centerY, .86)) return JNI_FALSE;
         if (mapped && p->frame.empty()) p->frame.resize(rainlight::width * rainlight::height * 4);
         if ((p->width != width || p->height != height) &&
             ANativeWindow_setBuffersGeometry(p->window.get(), width, height, WINDOW_FORMAT_RGBA_8888) != 0) return JNI_FALSE;
@@ -59,25 +85,33 @@ Java_dev_lanternfen_preview_MainActivity_nativeConfigure(JNIEnv*, jobject, jlong
     }
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong handle, jdouble seconds) {
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong handle, jdouble dt, jint move,
+       jboolean jumpHeld, jboolean jumpPressed, jboolean reducedMotion) {
     auto* p = preview(handle);
-    if (!p) return JNI_FALSE;
+    if (!p) return invalidFrame;
+    if (dt > 0) {
+        rainlight::GameInput input{};
+        input.moveX = move;
+        input.jumpHeld = jumpHeld;
+        input.jumpPressed = jumpPressed;
+        p->game.step(input, dt);
+        p->seconds += dt;
+    }
+    if (p->mapped && !p->scene.renderGame(p->frame.data(), rainlight::width, p->seconds,
+                                          p->game, reducedMotion, p->viewport.sourceBounds())) return invalidFrame;
     auto* window = p->window.get();
     ANativeWindow_Buffer buffer{};
-    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return JNI_FALSE;
+    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return invalidFrame;
     bool rendered = false;
     if (buffer.width == p->width && buffer.height == p->height && buffer.format == WINDOW_FORMAT_RGBA_8888) {
         auto* out = static_cast<std::uint8_t*>(buffer.bits);
-        if (!p->mapped) {
-            rendered = p->scene.render(out, buffer.stride, seconds);
-        } else {
-            rendered = p->scene.render(p->frame.data(), rainlight::width, seconds) &&
-                       p->viewport.blit(p->frame.data(), rainlight::width, out, buffer.stride);
-        }
+        rendered = p->mapped ? p->viewport.blit(p->frame.data(), rainlight::width, out, buffer.stride)
+            : p->scene.renderGame(out, buffer.stride, p->seconds, p->game, reducedMotion);
     }
     const int posted = ANativeWindow_unlockAndPost(window);
-    return rendered && posted == 0 ? JNI_TRUE : JNI_FALSE;
+    if (!rendered || posted != 0) return invalidFrame;
+    return p->game.worldSnapshot();
 }
 
 extern "C" JNIEXPORT void JNICALL

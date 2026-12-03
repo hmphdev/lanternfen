@@ -1,4 +1,5 @@
 #include "rainlight.hpp"
+#include "game.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -37,7 +38,11 @@ int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: bench_scene <asset>\n"); return 2; }
     using namespace rainlight;
     const auto art = loadAsset(argv[1]);
+    if (art.size() != assetSize) return 2;
     Scene scene(art);
+    Game game;
+    game.setTerrain(art.data() + width*height*4);
+    game.reset();
 
     const int sceneStride = width + 13;
     std::vector<std::uint8_t> frameOut(sceneStride * height * 4);
@@ -68,5 +73,31 @@ int main(int argc, char** argv) {
     blit.report();
     total.report();
 
+    constexpr int cappedWidth = 1789, cappedHeight = 805;
+    if (!viewport.resize(cappedWidth, cappedHeight, 1, .5, .5, .86)) return 2;
+    Sample gameplay;
+    for (int i = 0; i < frames; ++i) {
+        const bool right = i < frames/2;
+        const auto start = Clock::now();
+        game.step({right ? 1.0 : -1.0, i%90 < 18, i%90 == 0}, 1.0/60);
+        if (!scene.renderGame(frameOut.data(), sceneStride, i/60.0, game, false, viewport.sourceBounds()) ||
+            !viewport.blit(frameOut.data(), sceneStride, screenOut.data(), wideStride)) return 2;
+        gameplay.add("playable frame", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+    }
+    gameplay.report();
+    for (double direction : {-1., 1.}) {
+        game.reset(direction < 0 ? Origin::west : Origin::east);
+        for (int i = 0; i < 15; ++i) game.step({direction}, 1);
+        Sample streamed;
+        for (int i = 0; i < frames; ++i) {
+            const auto start = Clock::now();
+            game.step({direction}, 1.0/60);
+            if (!scene.renderGame(frameOut.data(), sceneStride, i/60.0, game, false, viewport.sourceBounds()) ||
+                !viewport.blit(frameOut.data(), sceneStride, screenOut.data(), wideStride)) return 2;
+            streamed.add(direction < 0 ? "streaming west" : "streaming east",
+                         std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+        streamed.report();
+    }
     return 0;
 }
