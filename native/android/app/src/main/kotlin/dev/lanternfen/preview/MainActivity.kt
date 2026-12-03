@@ -25,7 +25,7 @@ class MainActivity : FlutterActivity() {
         init { System.loadLibrary("rainlight") }
     }
 
-    private external fun nativeCreate(surface: Surface, pixels: ByteArray): Long
+    private external fun nativeCreate(surface: Surface, pixels: ByteArray, origin: Int): Long
     private external fun nativeConfigure(handle: Long, width: Int, height: Int,
                                          zoom: Double, centerX: Double, centerY: Double): Boolean
     private external fun nativeDraw(handle: Long, dt: Double, move: Int, jumpHeld: Boolean,
@@ -38,7 +38,12 @@ class MainActivity : FlutterActivity() {
             bridge.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> try {
-                        result.success(open(engine.renderer))
+                        val origin = when (call.arguments) {
+                            "west" -> 0
+                            "east" -> 2
+                            else -> 1
+                        }
+                        result.success(open(engine.renderer, origin))
                     } catch (e: Exception) {
                         result.error("PREVIEW_INIT", e.message, null)
                     }
@@ -70,19 +75,24 @@ class MainActivity : FlutterActivity() {
                         session?.restart()
                         result.success(null)
                     }
+                    "close" -> {
+                        session?.close()
+                        session = null
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
         }
     }
 
-    private fun open(registry: TextureRegistry): Long {
+    private fun open(registry: TextureRegistry, origin: Int): Long {
         session?.let { return it.entry.id() }
         val art = assets.open("rainlight.rgba").use { it.readBytes() }
         val entry = registry.createSurfaceTexture()
         entry.surfaceTexture().setDefaultBufferSize(WIDTH, HEIGHT)
         val surface = Surface(entry.surfaceTexture())
-        val handle = nativeCreate(surface, art)
+        val handle = nativeCreate(surface, art, origin)
         if (handle == 0L) {
             surface.release()
             entry.release()

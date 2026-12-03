@@ -45,8 +45,14 @@ jobs:
         run: flutter pub get
       - name: Analyze Dart
         run: flutter analyze --no-pub
+      - name: Test the title flow and route selection
+        run: |
+          flutter test --no-pub
+          python3 -B -m unittest discover -s tests -p test_route_server.py
       - name: Build unsigned ARM64 release APK
-        run: flutter build apk --release --target-platform android-arm64 --no-pub
+        env:
+          ROUTE_URL: ${{ vars.LANTERNFEN_ROUTE_URL }}
+        run: flutter build apk --release --target-platform android-arm64 --no-pub --dart-define="LANTERNFEN_ROUTE_URL=$ROUTE_URL"
       - name: Verify and label release artifact
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk

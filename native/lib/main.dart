@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'route_choice.dart';
+import 'title_menu.dart';
+
 void main() => runApp(const Rainlight());
 
 class Rainlight extends StatelessWidget {
@@ -12,12 +15,35 @@ class Rainlight extends StatelessWidget {
   Widget build(BuildContext context) => const MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'Lanternfen',
-    home: Fen(),
+    home: Crossing(),
   );
 }
 
+class Crossing extends StatefulWidget {
+  const Crossing({super.key});
+
+  @override
+  State<Crossing> createState() => _CrossingState();
+}
+
+class _CrossingState extends State<Crossing> {
+  Origin? _origin;
+
+  @override
+  Widget build(BuildContext context) {
+    final origin = _origin;
+    if (origin == null) {
+      return TitleMenu(onEnter: (start) => setState(() => _origin = start));
+    }
+    return Fen(origin: origin, onTitle: () => setState(() => _origin = null));
+  }
+}
+
 class Fen extends StatefulWidget {
-  const Fen({super.key});
+  const Fen({super.key, required this.origin, required this.onTitle});
+
+  final Origin origin;
+  final VoidCallback onTitle;
 
   @override
   State<Fen> createState() => _FenState();
@@ -36,6 +62,8 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   int _lit = 0;
   int _total = 0;
   bool _won = false;
+  bool _closing = false;
+  late final Future<void> _opened;
   final Map<int, int> _thumbs = {};
   final Set<LogicalKeyboardKey> _keys = {};
   (int, bool)? _sentInput;
@@ -51,7 +79,7 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _channel.setMethodCallHandler(_onNativeEvent);
-    _open();
+    _opened = _open();
   }
 
   @override
@@ -78,9 +106,9 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
 
   Future<void> _open() async {
     try {
-      final id = await _channel.invokeMethod<int>('open');
+      final id = await _channel.invokeMethod<int>('open', widget.origin.name);
       if (id == null) throw StateError('Android did not return a texture.');
-      if (!mounted) return;
+      if (!mounted || _closing) return;
       setState(() => _texture = id);
       _sendMotionPreference();
     } catch (e) {
@@ -190,6 +218,15 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
     }
     _sendInput();
     return KeyEventResult.handled;
+  }
+
+  Future<void> _returnToTitle() async {
+    if (_closing) return;
+    _closing = true;
+    _clearInput();
+    await _opened;
+    await _command('close');
+    if (mounted) widget.onTitle();
   }
 
   void _restart() {
@@ -328,12 +365,24 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
             'Every lantern burns again.',
             style: TextStyle(color: _ink, fontSize: 13),
           ),
-          TextButton(
-            onPressed: _restart,
-            child: const Text(
-              'Walk again',
-              style: TextStyle(color: Color(0xffffc87f)),
-            ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              TextButton(
+                onPressed: _restart,
+                child: const Text(
+                  'Walk again',
+                  style: TextStyle(color: Color(0xffffc87f)),
+                ),
+              ),
+              TextButton(
+                onPressed: _returnToTitle,
+                child: const Text(
+                  'Title screen',
+                  style: TextStyle(color: _ink),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -341,7 +390,15 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) _returnToTitle();
+    },
+    child: _buildGame(context),
+  );
+
+  Widget _buildGame(BuildContext context) {
     final id = _texture;
     if (_error != null || id == null) {
       return Scaffold(

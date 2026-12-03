@@ -109,6 +109,22 @@ int main(int argc, char** argv) {
     checkReset(game);
     assert(game.beacons().back().y == terrain.beacons().back().y);
 
+    // Every selectable origin begins on the terrain and can finish the route.
+    for (const auto origin : {Origin::west, Origin::bank, Origin::east}) {
+        auto trip = terrain;
+        trip.reset(origin);
+        const auto spawn = trip.player();
+        const double expected = origin == Origin::west ? 85 : origin == Origin::east ? 430 : 149;
+        assert(spawn.x == expected && spawn.grounded && !trip.won());
+        advance(trip, {}, 1);
+        assert(trip.player().y == spawn.y);
+        advance(trip, {-1}, 1400);
+        advance(trip, {1}, 1400);
+        assert(trip.won());
+        trip.reset(origin);
+        assert(trip.player().x == spawn.x && !trip.won());
+    }
+
     // Aligned input intervals produce the same state when batched by frames.
     auto batched = terrain;
     advance(game, {1, true, true}, 60);

@@ -15,17 +15,19 @@ struct WindowDeleter {
     void operator()(ANativeWindow* window) const { ANativeWindow_release(window); }
 };
 struct Preview {
-    Preview(std::unique_ptr<ANativeWindow, WindowDeleter> surface, std::vector<std::uint8_t> art)
-        : window(std::move(surface)), scene(initGame(std::move(art))) {}
+    Preview(std::unique_ptr<ANativeWindow, WindowDeleter> surface, std::vector<std::uint8_t> art,
+            rainlight::Origin start)
+        : window(std::move(surface)), origin(start), scene(initGame(std::move(art))) {}
 
     std::vector<std::uint8_t> initGame(std::vector<std::uint8_t> art) {
         game.setTerrain(art.data() + rainlight::width*rainlight::height*4);
-        game.reset();
+        game.reset(origin);
         return art;
     }
 
     std::unique_ptr<ANativeWindow, WindowDeleter> window;
     rainlight::Game game;
+    rainlight::Origin origin;
     rainlight::Scene scene;
     rainlight::CoverViewport viewport;
     std::vector<std::uint8_t> frame;
@@ -37,7 +39,7 @@ Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobject surface, jbyteArray pixels) {
+Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobject surface, jbyteArray pixels, jint start) {
     if (!surface || !pixels || env->GetArrayLength(pixels) != static_cast<jsize>(rainlight::assetSize)) return 0;
     try {
         std::unique_ptr<ANativeWindow, WindowDeleter> window(ANativeWindow_fromSurface(env, surface));
@@ -45,7 +47,9 @@ Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobj
         std::vector<std::uint8_t> art(rainlight::assetSize);
         env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(art.size()), reinterpret_cast<jbyte*>(art.data()));
         if (env->ExceptionCheck()) return 0;
-        return reinterpret_cast<jlong>(new Preview(std::move(window), std::move(art)));
+        const auto origin = start == 0 ? rainlight::Origin::west :
+                            start == 2 ? rainlight::Origin::east : rainlight::Origin::bank;
+        return reinterpret_cast<jlong>(new Preview(std::move(window), std::move(art), origin));
     } catch (...) {
         return 0;
     }
@@ -85,7 +89,7 @@ Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong hand
     auto* p = preview(handle);
     if (!p) return -1;
     if (restart) {
-        p->game.reset();
+        p->game.reset(p->origin);
         p->seconds = 0;
     } else if (dt > 0) {
         rainlight::GameInput input{};

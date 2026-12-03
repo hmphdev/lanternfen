@@ -1,6 +1,6 @@
 # Lanternfen — Rainlight
 
-A playable Android slice set in a rain-soaked ravine. Guide Veyr to the three unlit waylights: one to the west, another on the sloping bank, and one beyond the shallows. A light catches when Veyr gets close. Rekindle all three to finish the route and unlock a replay.
+A playable Android slice set in a rain-soaked ravine. At the title screen, answer three questions to choose Alder Shelter, Rainlight Bank, or Falls Crossing as your starting point. You can also skip the questions and start at the bank. From anywhere, guide Veyr to the three unlit waylights. A light catches when Veyr gets close. Rekindle all three to finish and unlock a replay. Android Back returns to the title.
 
 - **Touch:** Hold the left/right arrows to move. Tap the up arrow for a short hop or hold it to jump higher. Movement and jumping work together.
 - **Keyboard:** Left/right arrows or A/D to move; Space, Up, or W to jump. Press R at the ending to replay.
@@ -38,6 +38,14 @@ BENCHMARK=1 ./tests/check_renderer.sh /tmp/rainlight.ppm
 ```
 
 The optional output is a three-frame RGB storyboard (idle, walking, and jumping). The tests exercise movement, variable jumps, wading, waylight progression, replay, deterministic rendering, opaque RGBA output, row stride, and unfiltered landscape crops.
+
+## Optional LLM guide
+
+Without configuration the opening questions work offline. With a guide URL, the first question offers an **off-by-default** switch that sends only the three predefined choices. The model may select `west`, `bank`, or `east`; it does not control coordinates or generate in-game text. An invalid result or timeout falls back to the offline choice.
+
+1. On your server, set `OPENAI_API_KEY` and `LANTERNFEN_MODEL`, then run `python3 tools/route_server.py` from `native/`. The model must support the OpenAI Chat Completions API and `max_completion_tokens`. For a compatible provider, set `OPENAI_BASE_URL` to its HTTPS API base URL. Keep credentials on the server, never in a Flutter define.
+2. The service binds to `127.0.0.1:8080`. Place it behind a trusted HTTPS reverse proxy that forwards `POST /route`. Set rate and concurrency limits and a provider spending limit before allowing public access. The sample server does not implement authentication or rate limiting.
+3. Build with `--dart-define=LANTERNFEN_ROUTE_URL=https://your-host.example/route`, or set `LANTERNFEN_ROUTE_URL` as a GitHub Actions repository variable for CI builds. The URL is public information inside the app, not a credential.
 
 ## Re-export the artwork
 

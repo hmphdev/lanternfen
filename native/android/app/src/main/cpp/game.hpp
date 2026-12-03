@@ -29,13 +29,15 @@ struct Beacon {
     bool lit = false;
 };
 
+enum class Origin { west, bank, east };
+
 class Game {
 public:
     Game();
     // Takes the foreground RGBA8888 plate (width x height), not the full asset.
     // The pixels are only read during this call; follow it with reset().
     void setTerrain(const std::uint8_t* foregroundPlate);
-    void reset();
+    void reset(Origin origin = Origin::bank);
     // dt is in seconds (up to one second of catch-up per call). Physics and
     // event timestamps advance at 120 Hz.
     void step(const GameInput& input, double dt);

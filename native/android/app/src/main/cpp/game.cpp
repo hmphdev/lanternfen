@@ -52,11 +52,16 @@ double Game::groundAt(double x) const {
     return ground_[column] + (std::abs(rise) <= maxStep ? rise * (artX - column) : 0);
 }
 
-void Game::reset() {
+void Game::reset(Origin origin) {
     player_ = {};
     // The exported box includes shadow below the visible boots. Calibrate its
     // anchor to the bank at spawn, then keep that offset across the scene.
     anchorOffset_ = player_.y - groundAt(player_.x);
+    if (origin != Origin::bank) {
+        player_.x = origin == Origin::west ? 85 : 430;
+        player_.y = groundAt(player_.x) + anchorOffset_;
+        player_.facing = origin == Origin::west ? 1 : -1;
+    }
     for (std::size_t i = 0; i < beacons_.size(); ++i) {
         beacons_[i] = {beaconX[i], groundAt(beaconX[i]), false};
     }
