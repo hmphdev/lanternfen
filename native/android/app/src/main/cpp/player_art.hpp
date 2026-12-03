@@ -15,7 +15,7 @@ constexpr int zoom = 3;
 constexpr int width = 66 * zoom;
 constexpr int height = 59 * zoom;
 constexpr int join = 33;
-constexpr int hem = 47;     // End of clean cloak; below this the idle boots emerge.
+constexpr int hem = 49;     // Keep the mantle over most of the legs.
 constexpr int cloakW = 44;  // Stops before the staff.
 
 struct Point { int x, y; };
@@ -26,22 +26,21 @@ struct Pose {
     Point staffTip;
 };
 
-// Contact, compression, passing, and extension, then the opposite foot leads.
-// Knees and ankles are keyed separately so the swinging boot rolls off its toe
-// and folds under the cloak instead of sliding on the same baseline.
+// Keep a boot at the contact baseline in every walking frame. It moves
+// backward under the mantle at the rate the character moves forward. The
+// other boot lifts only a few pixels; the lantern and staff barely sway.
 inline constexpr Pose poses[] = {
-    {{{24,43},{20,49},2}, {{38,44},{42,50},5}, -3,  1, 1, {43,52}},
-    {{{23,44},{22,47},2}, {{36,45},{37,50},5}, -5,  0, 0, {44,51}},
-    {{{31,42},{25,46},3}, {{33,44},{31,50},5}, -3, -1, 1, {46,50}},
-    {{{37,43},{35,47},5}, {{30,44},{25,49},2}, -1, -2, 2, {48,50}},
-    {{{39,44},{41,50},5}, {{28,43},{20,49},2}, -2, -1, 1, {50,51}},
-    {{{36,45},{36,50},5}, {{26,42},{22,46},2}, -4,  0, 0, {51,52}},
-    {{{31,44},{30,50},5}, {{34,41},{26,45},3}, -5,  1, 1, {49,51}},
-    {{{27,44},{24,49},2}, {{41,42},{36,47},5}, -4,  2, 2, {46,50}},
-    // Rising: drive the bright knee forward, tuck the dark heel, trail the cape.
-    {{{22,40},{17,45},3}, {{43,39},{37,44},4}, -9,  0, 5, {51,47}},
-    // Falling: open the stance, reach for ground, let the lining flare upward.
-    {{{25,43},{22,49},3}, {{40,44},{43,50},5}, -7,  4, 5, {54,50}},
+    {{{26,44},{23,50},3}, {{34,45},{38,50},4},  0, 0, 0, {48,51}},
+    {{{26,44},{26,49},3}, {{33,45},{35,50},4}, -1, 0, 0, {48,51}},
+    {{{29,44},{30,47},3}, {{32,45},{32,50},4}, -2, 0, 1, {48,51}},
+    {{{32,44},{34,48},3}, {{29,45},{29,50},4}, -1, 0, 0, {47,51}},
+    {{{33,45},{37,50},3}, {{29,45},{26,50},4},  0, 0, 0, {47,51}},
+    {{{32,45},{34,50},3}, {{30,44},{29,49},4}, -1, 0, 0, {47,51}},
+    {{{30,45},{31,50},3}, {{33,44},{33,47},4}, -2, 0, 1, {48,51}},
+    {{{28,45},{27,50},3}, {{34,44},{36,48},4}, -1, 0, 0, {48,51}},
+    // Keep both boots under the body during the hop, extending just before landing.
+    {{{26,44},{24,48},3}, {{33,44},{34,46},4}, -3, 0, 2, {48,49}},
+    {{{27,45},{25,50},3}, {{34,45},{35,49},4}, -2, 0, 1, {48,51}},
 };
 
 struct Canvas {

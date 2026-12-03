@@ -9,6 +9,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -146,5 +147,40 @@ int main(int argc, char** argv) {
         }
     }
     if (!image) return 3;
+
+    // Review the full-distance gait and both air poses at native sprite scale.
+    // Capture the first frame of each gait key as Veyr crosses the bank.
+    constexpr int tileW = 216, tileH = 198, columns = 5, frames = 10;
+    std::vector<char> sheet(tileW*tileH*frames*3);
+    game.reset();
+    now = 0;
+    const auto capture = [&](int frame) {
+        assert(scene.renderGame(later.data(), stride, now, game, true));
+        const auto& p = game.player();
+        const int left = std::clamp(int(std::round(p.x*scale)) - tileW/2, 0, width-tileW);
+        const int top = std::clamp(int(std::round(p.y*scale)) - tileH + 8, 0, height-tileH);
+        for (int y=0; y<tileH; ++y) for (int x=0; x<tileW; ++x) {
+            const auto from = (std::size_t(top+y)*stride + left+x)*4;
+            const auto to = ((frame/columns*tileH+y)*columns*tileW + frame%columns*tileW+x)*3;
+            std::memcpy(sheet.data()+to, later.data()+from, 3);
+        }
+    };
+    int captured = 0;
+    for (int frame=0; frame<60 && captured<8; ++frame) {
+        step({1}, 1);
+        if (game.player().grounded && game.player().vx > 3 && game.player().walkFrame == captured)
+            capture(captured++);
+    }
+    assert(captured == 8);
+    step({1,true,true}, 9);
+    assert(!game.player().grounded && game.player().vy < 0);
+    capture(8);
+    step({1,true}, 19);
+    assert(!game.player().grounded && game.player().vy > 0);
+    capture(9);
+    std::ofstream motion(std::string(argv[2])+".motion.ppm", std::ios::binary);
+    motion << "P6\n" << tileW*columns << ' ' << tileH*(frames/columns) << "\n255\n";
+    motion.write(sheet.data(), sheet.size());
+    if (!motion) return 3;
     std::cout << "Lanternfen renders deterministic gameplay and covers wide viewports without filtering.\n";
 }

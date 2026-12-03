@@ -98,7 +98,8 @@ void Game::tick(double move, bool jumpHeld) {
     const double accel = move == 0 ? (p.grounded ? 420 : 100)
                                    : (p.grounded ? 420 - 210 * wet : 230);
     p.vx = approach(p.vx, move * speed, accel * tickSeconds);
-    if (move != 0) p.facing = move > 0 ? 1 : -1;
+    // Keep the silhouette facing the direction of travel while braking.
+    if (std::abs(p.vx) > 2) p.facing = p.vx > 0 ? 1 : -1;
 
     if (jumpBuffer_ > 0 && coyote_ > 0) {
         p.grounded = false;
@@ -155,7 +156,7 @@ void Game::updateAnimation(double distance) {
         return;
     }
 
-    constexpr double stride = 10;  // Scene units traveled per footstep.
+    constexpr double stride = 13;  // Match the planted boot's travel across a half-cycle.
     const double nextGait = gait_ + distance;
     if (std::floor(nextGait / stride) > std::floor(gait_ / stride)) {
         p.lastStep = ticks_ * tickSeconds;
@@ -164,7 +165,9 @@ void Game::updateAnimation(double distance) {
     const double swing = std::sin(gait_ * pi / stride);
     const double effort = std::min(distance / (runSpeed * tickSeconds), 1.0);
     p.walkFrame = std::min(7, int(gait_ / (2 * stride) * 8));
-    p.bob = -1.5 * std::abs(swing) * effort;
+    // A slight weight transfer; large vertical offsets pull the planted boot
+    // visibly off the bank and make the lantern bounce with every step.
+    p.bob = -.45 * std::abs(swing) * effort;
 }
 
 } // namespace rainlight

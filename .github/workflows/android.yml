@@ -38,7 +38,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Lanternfen-gameplay-frame
-          path: ${{ runner.temp }}/rainlight.ppm
+          path: |
+            ${{ runner.temp }}/rainlight.ppm
+            ${{ runner.temp }}/rainlight.ppm.motion.ppm
           if-no-files-found: error
           retention-days: 14
       - name: Resolve Flutter dependencies
