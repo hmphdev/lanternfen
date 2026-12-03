@@ -104,11 +104,12 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
     try {
       await _channel.invokeMethod<void>(method, args);
     } on PlatformException catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error =
               e.message ?? 'Lanternfen lost its connection to the game.',
         );
+      }
     }
   }
 
@@ -171,7 +172,7 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
       return KeyEventResult.handled;
     }
     if (_won ||
-        !const {
+        !const [
           LogicalKeyboardKey.arrowLeft,
           LogicalKeyboardKey.arrowRight,
           LogicalKeyboardKey.keyA,
@@ -179,8 +180,9 @@ class _FenState extends State<Fen> with WidgetsBindingObserver {
           LogicalKeyboardKey.arrowUp,
           LogicalKeyboardKey.keyW,
           LogicalKeyboardKey.space,
-        }.contains(key))
+        ].contains(key)) {
       return KeyEventResult.ignored;
+    }
     if (event is KeyUpEvent) {
       _keys.remove(key);
     } else if (event is KeyDownEvent) {
