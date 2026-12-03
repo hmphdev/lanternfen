@@ -26,12 +26,17 @@ struct Canvas {
         }
     }
     void box(double x, double y, double w, int h, unsigned color, int a = 255) const {
-        const int xx = static_cast<int>(std::floor(x)), yy = static_cast<int>(std::floor(y));
-        for (int j=0; j<h; ++j) for (int i=0; i<static_cast<int>(std::round(w)); ++i) pixel(xx+i,yy+j,color,a);
+        const int xx = static_cast<int>(std::floor(x * scale)), yy = static_cast<int>(std::floor(y * scale));
+        const int ww = static_cast<int>(std::round(w * scale));
+        for (int j=0; j<h*scale; ++j) for (int i=0; i<ww; ++i) pixel(xx+i,yy+j,color,a);
     }
     void layer(const std::uint8_t* src, int w, int h, int x=0, int y=0) const {
-        for (int j=0; j<h; ++j) for (int i=0; i<w; ++i,src+=4) {
-            if (src[3]) pixel(x+i,y+j,(unsigned(src[0])<<16)|(unsigned(src[1])<<8)|src[2],src[3]);
+        for (int j=0; j<h; ++j) {
+            auto* dst = out + (std::size_t(y+j) * stride + x) * 4;
+            for (int i=0; i<w; ++i,src+=4,dst+=4) {
+                if (src[3] == 255) std::memcpy(dst, src, 4);
+                else if (src[3]) pixel(x+i,y+j,(unsigned(src[0])<<16)|(unsigned(src[1])<<8)|src[2],src[3]);
+            }
         }
     }
     void light(int cx, int cy, int radius, int intensity) const {
@@ -59,11 +64,11 @@ double wind(double t, int x) { return std::sin(t*1.65-x*.043); }
 void rain(const Canvas& c,double t,bool near) {
     Seeds rng;
     for(int i=0; i<145; ++i) {
-        const int x=rng.range(0,width-1), y=rng.range(0,height-1);
+        const int x=rng.range(0,sceneWidth-1), y=rng.range(0,sceneHeight-1);
         const double pace=rng.unit();
         const int len=rng.range(3,9);
         if((pace>.78)!=near) continue;
-        const double yy=wrap(y+t*(64+pace*86),height), xx=wrap(x-t*(13+pace*31),width);
+        const double yy=wrap(y+t*(64+pace*86),sceneHeight), xx=wrap(x-t*(13+pace*31),sceneWidth);
         if(!near && xx<69 && yy<180) continue;
         const double lit=std::max(0.0,1-std::hypot(xx-173,yy-180)/31);
         const double slant=.24+wind(t,static_cast<int>(xx))*.07;
@@ -78,7 +83,7 @@ void water(const Canvas& c,double t) {
     for(int i=0;i<62;++i) {
         const int x=rng.range(0,479), y=rng.range(209,268), len=rng.range(2,17);
         const double a=std::sin(t*1.65+rng.unit()*2*pi);
-        if(a>.24) c.box(wrap(x+t*(5+(y-208)*.12),width),y,len,1,0xa0dccb,static_cast<int>(20+a*48));
+        if(a>.24) c.box(wrap(x+t*(5+(y-208)*.12),sceneWidth),y,len,1,0xa0dccb,static_cast<int>(20+a*48));
     }
     for(int i=0;i<52;++i) {
         const double f=rng.unit();
@@ -139,8 +144,8 @@ bool Scene::render(std::uint8_t* output,int stride,double seconds) const {
         for(int j=0;j<b.h;++j) { const double f=double(j)/b.h; c.box(b.x+f*f*d,b.y-j,1,1,b.color); }
     }
     const int pose=std::clamp(2+static_cast<int>(std::round(wind(t,148)*2)),0,4);
-    c.layer(art_.data()+2*plate+poseSize*pose,spriteWidth,spriteHeight,116,157);
-    c.light(173,180,23,static_cast<int>(175*intensity));
+    c.layer(art_.data()+2*plate+poseSize*pose,spriteWidth,spriteHeight,116*scale,157*scale);
+    c.light(173*scale,180*scale,23*scale,static_cast<int>(175*intensity));
     atmosphere(c,t);
     rain(c,t,true);
     return true;

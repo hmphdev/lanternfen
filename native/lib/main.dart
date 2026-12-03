@@ -69,32 +69,40 @@ class _PreviewState extends State<Preview> {
   Widget build(BuildContext context) {
     final id = texture;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       backgroundColor: const Color(0xff100f1a),
-      body: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (error != null)
-              Center(child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(error!, style: const TextStyle(color: Colors.white70)),
-              ))
-            else if (id == null)
-              const Center(child: Text('Opening Rainlight…', style: TextStyle(color: Colors.white70)))
-            else
-              Semantics(
-                image: true,
-                label: 'Veyr, the Last Lamplighter, stands in a rain-soaked ravine.',
-                child: Center(child: AspectRatio(
-                  aspectRatio: 16 / 9,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (error != null)
+            Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(error!, style: const TextStyle(color: Colors.white70)),
+            ))
+          else if (id == null)
+            const Center(child: Text('Opening Rainlight…', style: TextStyle(color: Colors.white70)))
+          else
+            Semantics(
+              image: true,
+              label: 'Veyr, the Last Lamplighter, stands in a rain-soaked ravine.',
+              child: FittedBox(
+                fit: landscape ? BoxFit.cover : BoxFit.contain,
+                // Preserve more of the shoreline when cropping an extra-wide phone.
+                alignment: landscape ? const Alignment(0, 0.28) : Alignment.center,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(
+                  width: 960,
+                  height: 540,
                   child: Texture(textureId: id, filterQuality: FilterQuality.none),
-                )),
+                ),
               ),
-            if (id != null && error == null && !reducedMotion)
-              Positioned(
-                right: 8,
-                bottom: 8,
+            ),
+          if (id != null && error == null && !reducedMotion)
+            SafeArea(
+              minimum: const EdgeInsets.all(8),
+              child: Align(
+                alignment: Alignment.bottomRight,
                 child: IconButton(
                   style: IconButton.styleFrom(backgroundColor: const Color(0xcc100f1a)),
                   color: const Color(0xffdfcfb6),
@@ -109,8 +117,8 @@ class _PreviewState extends State<Preview> {
                   icon: Icon(playing ? Icons.pause : Icons.play_arrow),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

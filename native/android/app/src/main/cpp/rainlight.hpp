@@ -5,8 +5,10 @@
 #include <vector>
 
 namespace rainlight {
-inline constexpr int width = 480, height = 270;
-inline constexpr int spriteWidth = 66, spriteHeight = 59;
+inline constexpr int scale = 2;
+inline constexpr int sceneWidth = 480, sceneHeight = 270;
+inline constexpr int width = sceneWidth * scale, height = sceneHeight * scale;
+inline constexpr int spriteWidth = 66 * scale, spriteHeight = 59 * scale;
 inline constexpr std::size_t assetSize = (2 * width * height + 5 * spriteWidth * spriteHeight) * 4;
 
 class Scene {
