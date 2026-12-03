@@ -2,10 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <array>
 #include <vector>
 
 namespace rainlight {
-inline constexpr int scale = 2;
+inline constexpr int scale = 3;
 inline constexpr int sceneWidth = 480, sceneHeight = 270;
 inline constexpr int width = sceneWidth * scale, height = sceneHeight * scale;
 inline constexpr int spriteWidth = 66 * scale, spriteHeight = 59 * scale;
@@ -29,6 +30,13 @@ public:
     bool render(std::uint8_t* output, int stride, double seconds) const;
 
 private:
+    // (offset, length) pairs; length > 0 => memcpy of that many pixels,
+    // length == 0 => blend one semi-transparent pixel at that offset.
+    std::vector<std::uint32_t> buildLayerPlan(const std::uint8_t* src,
+                                              std::uint32_t w, std::uint32_t h) const;
     std::vector<std::uint8_t> art_;
+    std::vector<std::uint32_t> platePlan_;
+    std::array<std::vector<std::uint32_t>, 5> spritePlans_;
+    std::vector<double> lanternFalloff_;
 };
 }

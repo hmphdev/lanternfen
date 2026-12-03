@@ -1,4 +1,4 @@
-name: Android APK
+name: Android release APK
 
 on:
   push:
@@ -37,17 +37,27 @@ jobs:
         run: flutter pub get
       - name: Analyze Dart
         run: flutter analyze --no-pub
-      - name: Build ARM64 debug APK
-        run: flutter build apk --debug --target-platform android-arm64 --no-pub
-      - name: Verify and label APK
+      - name: Build unsigned ARM64 release APK
+        run: flutter build apk --release --target-platform android-arm64 --no-pub
+      - name: Verify and label release artifact
         run: |
-          APK=build/app/outputs/flutter-apk/app-debug.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
           unzip -p "$APK" lib/arm64-v8a/librainlight.so > /dev/null
-          cp "$APK" build/Lanternfen-android-arm64-debug.apk
+          unzip -p "$APK" lib/arm64-v8a/libapp.so > /dev/null
+          badging=$("$tools/aapt" dump badging "$APK")
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            echo 'Refusing to publish a debuggable APK' >&2
+            exit 1
+          fi
+          if "$tools/apksigner" verify "$APK" 2>/dev/null; then
+            echo 'Refusing to publish an unexpectedly signed CI artifact' >&2
+            exit 1
+          fi
+          "$tools/zipalign" -P 16 -f 4 "$APK" build/Lanternfen-android-arm64-release-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Lanternfen-android-arm64-debug
-          path: native/build/Lanternfen-android-arm64-debug.apk
+          name: Lanternfen-android-arm64-release-unsigned
+          path: native/build/Lanternfen-android-arm64-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14

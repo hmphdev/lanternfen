@@ -3,5 +3,9 @@
 build/
 android/.gradle/
 android/local.properties
+android/key.properties
+*.jks
+*.keystore
+*.p12
 android/app/.cxx/
 android/app/build/

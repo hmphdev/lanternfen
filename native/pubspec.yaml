@@ -1,7 +1,7 @@
 name: lanternfen_preview
 description: Native Rainlight art preview.
 publish_to: none
-version: 0.1.2+3
+version: 0.2.0+4
 environment:
   sdk: '>=3.10.0 <4.0.0'
   flutter: '>=3.38.0'
@@ -10,3 +10,5 @@ dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  assets:
+    - assets/lanternfen-logo.png

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -41,30 +43,57 @@ int main(int argc, char** argv) {
     assert(initial == later);
 
     // A wide, fractional scale must crop without creating any blended pixels.
+    // The pattern is unique per source pixel (rand-like) so any column mixup,
+    // run coalescing mistake, or blended output becomes a byte-level mismatch.
     constexpr int wide = 2400, tall = 1080, wideStride = wide + 9;
     std::vector<std::uint8_t> pattern(width * height * 4);
+    std::uint32_t lcg = 0x600d1e5u;
+    auto nextByte = [&lcg]() {
+        lcg = lcg * 1664525u + 1013904223u;
+        return static_cast<std::uint8_t>(lcg >> 24);
+    };
     for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
         auto* p = pattern.data() + (y*width+x)*4;
-        p[0] = (x+y)%2 ? 9 : 237;
-        p[1] = y / 3;
-        p[2] = x / 4;
+        p[0] = nextByte();
+        p[1] = nextByte();
+        p[2] = nextByte();
         p[3] = 255;
     }
     std::vector<std::uint8_t> covered(wideStride * tall * 4, 0xcc);
     assert(viewport.resize(wide, tall));
     assert(!viewport.blit(pattern.data(), width, covered.data(), wide-1));
     assert(viewport.blit(pattern.data(), width, covered.data(), wideStride));
+    // Reference: nearest-sample each output pixel independently, exactly as the
+    // documented mapping defines it, then demand byte-identity with the blit.
+    const double zoom = std::max(double(wide)/width, double(tall)/height);
+    const double cropX = (width-wide/zoom)*.5;
+    const double cropY = (height-tall/zoom)*.64;
     for (int y=0; y<tall; ++y) {
         const auto* row = covered.data() + y*wideStride*4;
         for (int x=0; x<wide; ++x) {
-            assert(row[x*4] == 9 || row[x*4] == 237);
-            assert(row[x*4+3] == 255);
+            const int sx = std::clamp(static_cast<int>(std::floor((x+.5)/zoom+cropX)), 0, width-1);
+            const int sy = std::clamp(static_cast<int>(std::floor((y+.5)/zoom+cropY)), 0, height-1);
+            const auto* ref = pattern.data() + (std::size_t(sy)*width+sx)*4;
+            assert(std::memcmp(row+x*4, ref, 4) == 0);
         }
         assert(std::all_of(row+wide*4, row+wideStride*4, [](std::uint8_t v) { return v == 0xcc; }));
     }
-    assert(covered[1] == 23); // Top is cropped by 69 source pixels.
-    assert(covered[2] == 0);
-    assert(covered[(wide-1)*4+2] == (width-1)/4);
+
+    // An unaligned output pointer must produce the identical pixels (byte-store path).
+    {
+        std::vector<std::uint8_t> aligned(wideStride * tall * 4 + 4, 0xcc);
+        std::uint8_t* shifted = aligned.data() + 1; // odd address => not 4-byte aligned
+        assert(viewport.blit(pattern.data(), width, shifted, wideStride));
+        for (int y=0; y<tall; ++y) {
+            const auto* row = shifted + std::size_t(y)*wideStride*4;
+            for (int x=0; x<wide; ++x) {
+                const int sx = std::clamp(static_cast<int>(std::floor((x+.5)/zoom+cropX)), 0, width-1);
+                const int sy = std::clamp(static_cast<int>(std::floor((y+.5)/zoom+cropY)), 0, height-1);
+                const auto* ref = pattern.data() + (std::size_t(sy)*width+sx)*4;
+                assert(std::memcmp(row+x*4, ref, 4) == 0);
+            }
+        }
+    }
     std::ofstream image(argv[2], std::ios::binary);
     image << "P6\n" << width << ' ' << height << "\n255\n";
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {

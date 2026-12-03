@@ -20,8 +20,8 @@ class MainActivity : FlutterActivity() {
     private var playing = true
 
     companion object {
-        private const val WIDTH = 960
-        private const val HEIGHT = 540
+        private const val WIDTH = 1440
+        private const val HEIGHT = 810
         private const val FRAME_MS = 32L
         init { System.loadLibrary("rainlight") }
     }

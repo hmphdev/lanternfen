@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Lanternfen icon</title>
+  <desc id="desc">A crooked amber lantern shines beneath a pale crescent in a rain-blue crest.</desc>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#222a42"/>
+      <stop offset="1" stop-color="#100f1a"/>
+    </linearGradient>
+    <linearGradient id="fen" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#313851"/>
+      <stop offset=".58" stop-color="#1c2940"/>
+      <stop offset="1" stop-color="#142a40"/>
+    </linearGradient>
+    <radialGradient id="rainlight" cx=".58" cy=".62" r=".43">
+      <stop stop-color="#e7a35e" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#e7a35e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="silver" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f2f0ef"/>
+      <stop offset="1" stop-color="#b6c9d9"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#9c563d"/>
+      <stop offset=".52" stop-color="#e9a252"/>
+      <stop offset="1" stop-color="#ffce81"/>
+    </linearGradient>
+    <path id="arch" d="M128 16C149 34 203 42 218 81C224 96 221 109 231 125C216 143 222 171 203 192C186 212 152 217 128 238C104 217 70 212 53 192C34 171 40 143 25 125C35 109 32 96 38 81C53 42 107 34 128 16Z"/>
+    <g id="emblem">
+      <!-- Enamel arch, moon and weather. -->
+      <use href="#arch" fill="url(#fen)" stroke="#0e1423" stroke-width="8" stroke-linejoin="round"/>
+      <use href="#arch" fill="url(#rainlight)" stroke="#6a8299" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M128 29C149 46 190 51 204 78M49 83C44 98 46 112 37 125C46 141 43 164 56 181M209 152C205 181 195 191 164 205" fill="none" stroke="#94adbf" stroke-opacity=".46" stroke-width="2" stroke-linecap="round"/>
+      <path fill="url(#silver)" d="M103 49C86 56 77 73 80 91C83 107 97 117 114 115C99 130 75 127 61 112C48 98 49 76 62 63C73 52 87 47 103 49Z"/>
+      <path fill="#e7e6f0" d="M92 79L96 70L99 79L105 82L99 85L95 94L92 85L86 82Z"/>
+      <path d="M194 88L185 104M208 91L202 102M64 135L56 150M77 148L68 165M208 121L195 144" fill="none" stroke="#a7bece" stroke-width="2.5" stroke-linecap="round" opacity=".65"/>
+      <!-- Bent hanger and off-axis forged lantern. -->
+      <path d="M119 89L126 70Q141 52 166 61Q183 66 182 81Q181 91 171 93L164 104" fill="none" stroke="#111625" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M119 89L126 70Q141 52 166 61Q183 66 182 81Q181 91 171 93L164 104" fill="none" stroke="#c4996e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M130 68Q147 55 166 63Q177 66 179 73" fill="none" stroke="#f5d6a0" stroke-width="2" stroke-linecap="round"/>
+      <path d="M157 95L171 99L175 114L191 131L182 141L174 171L153 188L148 196L107 185L108 177L93 154L104 123L103 109L129 109Z" fill="#161a28" stroke="#111625" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M157 95L171 99L175 114L191 131L182 141L174 171L153 188L148 196L107 185L108 177L93 154L104 123L103 109L129 109Z" fill="#202334" stroke="#d19a64" stroke-width="2" stroke-linejoin="round"/>
+      <path fill="url(#glass)" d="M115 119L176 136L166 165L148 180L115 171L103 153Z"/>
+      <path fill="#8c523d" d="M115 119L126 122L115 153L120 171L115 171L103 153ZM169 134L176 136L166 165L148 180L144 177L158 162Z"/>
+      <path fill="#fff0b5" d="M121 157C120 147 131 141 132 133C137 137 140 142 139 148C145 146 148 141 148 137C156 148 157 157 150 165C145 171 135 171 127 166C123 164 121 161 121 157Z"/>
+      <path fill="#fff9db" d="M132 162C129 158 134 154 138 151C140 154 141 156 140 159L144 157C145 163 138 168 132 162Z"/>
+      <path d="M104 120L182 141M110 176L153 188" fill="none" stroke="#291e2b" stroke-width="4"/>
+      <path d="M109 111L130 112L157 101L168 104M110 116L183 135M110 180L148 190" fill="none" stroke="#f1bf83" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- The lantern reflected in fen water. -->
+      <path d="M75 195H98M164 195H181M95 204H116M143 204H161M114 220H141" fill="none" stroke="#8fadbf" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M116 202H144M121 211H135" fill="none" stroke="#e8ad70" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="256" height="256" rx="45" fill="url(#tile)"/>
+  <rect x="6" y="6" width="244" height="244" rx="39" fill="none" stroke="#647e96" stroke-opacity=".5" stroke-width="2"/>
+  <use href="#emblem"/>
+</svg>

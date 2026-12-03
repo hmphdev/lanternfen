@@ -6,6 +6,8 @@
 #include <cstring>
 #include <utility>
 
+#include <cstdint>
+
 namespace rainlight {
 namespace {
 constexpr double pi = 3.141592653589793;
@@ -30,26 +32,51 @@ struct Canvas {
         const int ww = static_cast<int>(std::round(w * scale));
         for (int j=0; j<h*scale; ++j) for (int i=0; i<ww; ++i) pixel(xx+i,yy+j,color,a);
     }
-    void layer(const std::uint8_t* src, int w, int h, int x=0, int y=0) const {
-        for (int j=0; j<h; ++j) {
-            auto* dst = out + (std::size_t(y+j) * stride + x) * 4;
-            for (int i=0; i<w; ++i,src+=4,dst+=4) {
-                if (src[3] == 255) std::memcpy(dst, src, 4);
-                else if (src[3]) pixel(x+i,y+j,(unsigned(src[0])<<16)|(unsigned(src[1])<<8)|src[2],src[3]);
+    // Replay plan for a layer whose content never changes: the per-pixel
+    // alpha classification is paid once, when the plan is built, instead of
+    // on every frame. Entries are (offset, length) pairs: length > 0 is an
+    // opaque span copied with one memcpy; length == 0 is one semi-transparent
+    // pixel blended exactly as pixel() would. Offsets are layer-local.
+    // Spans never cross source rows. Map each offset through the output stride.
+    template<std::uint32_t layerWidth>
+    void plan(const std::uint8_t* src, const std::vector<std::uint32_t>& entries,
+              int x, int y) const {
+        auto* origin = out + (std::size_t(y) * stride + x) * 4;
+        for (std::size_t k = 0; k < entries.size(); k += 2) {
+            const std::uint32_t offset = entries[k];
+            const std::uint32_t length = entries[k+1];
+            const auto* from = src + std::size_t(offset)*4;
+            auto* to = origin + (std::size_t(offset/layerWidth)*stride + offset%layerWidth)*4;
+            if (length) {
+                std::memcpy(to, from, std::size_t(length)*4);
+            } else {
+                const int a = from[3];
+                for (int i = 0; i < 3; ++i) {
+                    const int v = from[i];
+                    to[i] = static_cast<std::uint8_t>((v*a + to[i]*(255-a) + 127)/255);
+                }
             }
         }
     }
-    void light(int cx, int cy, int radius, int intensity) const {
+    void light(int cx, int cy, int radius, int intensity, const double* falloff) const {
         for (int y=-radius; y<=radius; ++y) for (int x=-radius; x<=radius; ++x) {
             const int d2 = x*x+y*y;
             if (d2 >= radius*radius) continue;
-            const double falloff = 1 - std::sqrt(d2)/radius;
+            const double f = falloff[d2];
             auto* p = out + (std::size_t(cy+y)*stride+cx+x)*4; // callers keep light inside the frame
             constexpr int tint[] = {235,169,99};
-            for (int i=0; i<3; ++i) p[i] += static_cast<std::uint8_t>((255-p[i])*tint[i]*intensity*falloff*falloff/(255*255));
+            for (int i=0; i<3; ++i) p[i] += static_cast<std::uint8_t>((255-p[i])*tint[i]*intensity*f*f/(255*255));
         }
     }
 };
+
+// Falloff 1 - sqrt(d2)/radius for every possible d2 < radius*radius; the
+// exact double expression is evaluated once and reused every frame.
+std::vector<double> lightFalloff(int radius) {
+    std::vector<double> falloff(std::size_t(radius)*radius);
+    for (int d2 = 0; d2 < radius*radius; ++d2) falloff[std::size_t(d2)] = 1 - std::sqrt(d2)/radius;
+    return falloff;
+}
 
 // Stable particle seeds: animation is a pure function of scene time.
 struct Seeds {
@@ -163,7 +190,33 @@ bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
     return true;
 }
 
-Scene::Scene(std::vector<std::uint8_t> art) : art_(std::move(art)) {}
+Scene::Scene(std::vector<std::uint8_t> art) : art_(std::move(art)) {
+    if (art_.size() != assetSize) return; // render() will reject it
+    platePlan_ = buildLayerPlan(art_.data()+plate, width, height);
+    for (int pose = 0; pose < 5; ++pose)
+        spritePlans_[pose] = buildLayerPlan(art_.data()+2*plate+poseSize*pose, spriteWidth, spriteHeight);
+    lanternFalloff_ = lightFalloff(23*scale);
+}
+
+std::vector<std::uint32_t> Scene::buildLayerPlan(const std::uint8_t* src,
+                                                 std::uint32_t w, std::uint32_t h) const {
+    std::vector<std::uint32_t> entries;
+    for (std::uint32_t row = 0; row < h; ++row) {
+        const std::uint32_t end = (row+1)*w;
+        for (std::uint32_t offset = row*w; offset < end;) {
+            const int a = src[std::size_t(offset)*4+3];
+            if (a == 0) { ++offset; continue; }
+            auto last = offset + 1;
+            if (a == 255) {
+                while (last < end && src[std::size_t(last)*4+3] == 255) ++last;
+            }
+            entries.push_back(offset);
+            entries.push_back(a == 255 ? last-offset : 0);
+            offset = last;
+        }
+    }
+    return entries;
+}
 
 bool Scene::render(std::uint8_t* output,int stride,double seconds) const {
     if(!output || stride<width || art_.size()!=assetSize || !std::isfinite(seconds)) return false;
@@ -172,7 +225,7 @@ bool Scene::render(std::uint8_t* output,int stride,double seconds) const {
     for(int y=0;y<height;++y) std::memcpy(output+std::size_t(y)*stride*4,art_.data()+std::size_t(y)*width*4,width*4);
     water(c,t);
     rain(c,t,false);
-    c.layer(art_.data()+plate,width,height);
+    c.plan<width>(art_.data()+plate, platePlan_, 0, 0);
     const double intensity=.78+.15*std::sin(t*5.7)+.07*std::sin(t*11.2);
     // The puddle is on the foreground plate; keep its flicker inside its existing bounds.
     for(int j=0;j<5;++j) c.box(170+j*.7+std::sin(t*4.6+j*1.7)*(1+j*.55),215+j,5+j,1,0xffbc6e,static_cast<int>(intensity*(.84-j*.105)*165));
@@ -181,8 +234,8 @@ bool Scene::render(std::uint8_t* output,int stride,double seconds) const {
         for(int j=0;j<b.h;++j) { const double f=double(j)/b.h; c.box(b.x+f*f*d,b.y-j,1,1,b.color); }
     }
     const int pose=std::clamp(2+static_cast<int>(std::round(wind(t,148)*2)),0,4);
-    c.layer(art_.data()+2*plate+poseSize*pose,spriteWidth,spriteHeight,116*scale,157*scale);
-    c.light(173*scale,180*scale,23*scale,static_cast<int>(175*intensity));
+    c.plan<spriteWidth>(art_.data()+2*plate+poseSize*pose, spritePlans_[pose], 116*scale, 157*scale);
+    c.light(173*scale,180*scale,23*scale,static_cast<int>(175*intensity),lanternFalloff_.data());
     atmosphere(c,t);
     rain(c,t,true);
     return true;

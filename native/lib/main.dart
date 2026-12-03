@@ -102,7 +102,10 @@ class _PreviewState extends State<Preview> {
               child: Text(error!, style: const TextStyle(color: Colors.white70)),
             ))
           else if (id == null)
-            const Center(child: Text('Opening Rainlight…', style: TextStyle(color: Colors.white70)))
+            Center(child: Semantics(
+              label: 'Opening Lanternfen',
+              child: Image.asset('assets/lanternfen-logo.png', width: 240, excludeFromSemantics: true),
+            ))
           else
             Semantics(
               image: true,
@@ -118,9 +121,9 @@ class _PreviewState extends State<Preview> {
                     );
                     return frame;
                   }
-                  requestViewport(960, 540);
+                  requestViewport(1440, 810);
                   return FittedBox(
-                    child: SizedBox(width: 960, height: 540, child: frame),
+                    child: SizedBox(width: 1440, height: 810, child: frame),
                   );
                 },
               ),
