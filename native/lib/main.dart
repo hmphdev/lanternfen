@@ -28,6 +28,7 @@ class _PreviewState extends State<Preview> {
   bool playing = true;
   bool userPaused = false;
   bool? sentPlaying;
+  (int, int)? requestedViewport;
 
   @override
   void initState() {
@@ -65,6 +66,26 @@ class _PreviewState extends State<Preview> {
     }
   }
 
+  void requestViewport(int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    final size = (width, height);
+    if (requestedViewport == size) return;
+    requestedViewport = size;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || requestedViewport != size) return;
+      try {
+        await channel.invokeMethod<void>('setViewport', {
+          'width': width,
+          'height': height,
+        });
+      } on PlatformException catch (e) {
+        if (mounted && requestedViewport == size) {
+          setState(() => error = e.message ?? 'Could not size the preview.');
+        }
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final id = texture;
@@ -86,16 +107,22 @@ class _PreviewState extends State<Preview> {
             Semantics(
               image: true,
               label: 'Veyr, the Last Lamplighter, stands in a rain-soaked ravine.',
-              child: FittedBox(
-                fit: landscape ? BoxFit.cover : BoxFit.contain,
-                // Preserve more of the shoreline when cropping an extra-wide phone.
-                alignment: landscape ? const Alignment(0, 0.28) : Alignment.center,
-                clipBehavior: Clip.hardEdge,
-                child: SizedBox(
-                  width: 960,
-                  height: 540,
-                  child: Texture(textureId: id, filterQuality: FilterQuality.none),
-                ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final frame = Texture(textureId: id, filterQuality: FilterQuality.none);
+                  if (landscape) {
+                    final dpr = MediaQuery.devicePixelRatioOf(context);
+                    requestViewport(
+                      (constraints.maxWidth * dpr).round(),
+                      (constraints.maxHeight * dpr).round(),
+                    );
+                    return frame;
+                  }
+                  requestViewport(960, 540);
+                  return FittedBox(
+                    child: SizedBox(width: 960, height: 540, child: frame),
+                  );
+                },
               ),
             ),
           if (id != null && error == null && !reducedMotion)

@@ -1,6 +1,6 @@
 # Lanternfen — native Rainlight preview
 
-A first Android port of `../lanternfen-v5.html`, not a WebView. The original artwork is rerasterized into two RGBA plates and five Veyr poses for a 960×540 frame; it ships with the app. Landscape fills the display without stretching, cropping the scene as needed; portrait keeps the complete composition. C++ composites those assets and animates rain, ripples, falls, foliage, and lantern light in real time. This slice is still a visual demo, not the combat or simulation game.
+A first Android port of `../lanternfen-v5.html`, not a WebView. The original artwork is rerasterized into two RGBA plates and five Veyr poses for a 960×540 frame; it ships with the app. In landscape, C++ crops to fill the physical viewport and samples the source with nearest-neighbor filtering. Flutter displays that buffer without a cover transform. Portrait keeps the complete composition. C++ composites those assets and animates rain, ripples, falls, foliage, and lantern light in real time. This slice is still a visual demo, not the combat or simulation game.
 
 - `lib/main.dart` — Flutter/Dart layout, motion toggle, reduced-motion support, and native texture display.
 - `android/app/src/main/kotlin/…/MainActivity.kt` — Android lifecycle, texture registration, JNI, and render-thread pacing.
@@ -24,7 +24,7 @@ The C++ renderer can be tested without Flutter, Java, or the Android SDK:
 ./tests/check_renderer.sh /tmp/rainlight.ppm
 ```
 
-The optional output is an RGB reference frame. The test checks that different times produce different frames, that identical times are deterministic, and that rendering honors row stride when writing opaque RGBA output.
+The optional output is an RGB reference frame. The test checks deterministic animation, opaque RGBA output and row stride, and landscape crop behavior without blended colors.
 
 ## Re-export the artwork
 

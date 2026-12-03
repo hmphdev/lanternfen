@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private external fun nativeCreate(surface: Surface, pixels: ByteArray): Long
+    private external fun nativeResize(handle: Long, width: Int, height: Int): Boolean
     private external fun nativeDraw(handle: Long, seconds: Double): Boolean
     private external fun nativeDestroy(handle: Long)
 
@@ -39,6 +40,16 @@ class MainActivity : FlutterActivity() {
                         result.success(open(engine.renderer))
                     } catch (e: Exception) {
                         result.error("PREVIEW_INIT", e.message, null)
+                    }
+                    "setViewport" -> {
+                        val width = call.argument<Int>("width") ?: WIDTH
+                        val height = call.argument<Int>("height") ?: HEIGHT
+                        if (width in 1..4096 && height in 1..4096 && session != null) {
+                            session?.viewport = width to height
+                            result.success(null)
+                        } else {
+                            result.error("PREVIEW_VIEWPORT", "Invalid Rainlight viewport.", null)
+                        }
                     }
                     "setPlaying" -> {
                         playing = call.argument<Boolean>("playing") ?: true
@@ -129,6 +140,7 @@ class MainActivity : FlutterActivity() {
     private inner class Session(val entry: TextureRegistry.SurfaceTextureEntry,
                                 val surface: Surface, val handle: Long) {
         @Volatile var active = false
+        @Volatile var viewport = WIDTH to HEIGHT
         @Volatile private var running = true
         private val renderer = Thread(::render, "Rainlight renderer")
 
@@ -143,9 +155,15 @@ class MainActivity : FlutterActivity() {
             var sceneMs = 0L
             var previousTick = 0L
             var firstFrame = true
+            var applied = WIDTH to HEIGHT
             try {
                 while (running) {
                     val now = SystemClock.uptimeMillis()
+                    val requested = viewport
+                    if (requested != applied && nativeResize(handle, requested.first, requested.second)) {
+                        applied = requested
+                        firstFrame = true
+                    }
                     if (active || firstFrame) {
                         if (active && previousTick > 0) sceneMs += (now - previousTick).coerceAtMost(100L)
                         firstFrame = !nativeDraw(handle, sceneMs / 1000.0)

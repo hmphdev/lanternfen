@@ -126,6 +126,43 @@ void atmosphere(const Canvas& c,double t) {
 }
 }
 
+bool CoverViewport::resize(int viewportWidth, int viewportHeight) {
+    if (viewportWidth < 1 || viewportHeight < 1 || viewportWidth > 4096 || viewportHeight > 4096) return false;
+    const double zoom = std::max(double(viewportWidth)/width, double(viewportHeight)/height);
+    const auto map = [zoom](int length, int sourceLength, double anchor) {
+        std::vector<int> indices(length);
+        const double crop = (sourceLength-length/zoom)*anchor;
+        for (int i=0; i<length; ++i) {
+            indices[i] = std::clamp(static_cast<int>(std::floor((i+.5)/zoom+crop)), 0, sourceLength-1);
+        }
+        return indices;
+    };
+    // On wider displays preserve the same shoreline-biased framing as the Flutter cover layout.
+    auto columns = map(viewportWidth, width, .5);
+    auto rows = map(viewportHeight, height, .64);
+    columns_.swap(columns);
+    rows_.swap(rows);
+    return true;
+}
+
+bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
+                         std::uint8_t* output, int outputStride) const {
+    const int w = static_cast<int>(columns_.size());
+    if (!source || !output || sourceStride < width || outputStride < w || w == 0 || rows_.empty()) return false;
+    int previous = -1;
+    for (int y : rows_) {
+        if (previous == y) {
+            std::memcpy(output, output-std::size_t(outputStride)*4, w*4);
+        } else {
+            const auto* row = source+std::size_t(y)*sourceStride*4;
+            for (int x=0; x<w; ++x) std::memcpy(output+x*4, row+columns_[x]*4, 4);
+        }
+        previous = y;
+        output += std::size_t(outputStride)*4;
+    }
+    return true;
+}
+
 Scene::Scene(std::vector<std::uint8_t> art) : art_(std::move(art)) {}
 
 bool Scene::render(std::uint8_t* output,int stride,double seconds) const {

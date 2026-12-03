@@ -14,6 +14,9 @@ struct WindowDeleter {
 struct Preview {
     std::unique_ptr<ANativeWindow, WindowDeleter> window;
     rainlight::Scene scene;
+    rainlight::CoverViewport viewport;
+    std::vector<std::uint8_t> frame;
+    int width = rainlight::width, height = rainlight::height;
 };
 Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
 }
@@ -27,9 +30,29 @@ Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobj
         std::vector<std::uint8_t> art(rainlight::assetSize);
         env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(art.size()), reinterpret_cast<jbyte*>(art.data()));
         if (env->ExceptionCheck()) return 0;
-        return reinterpret_cast<jlong>(new Preview{std::move(window), rainlight::Scene(std::move(art))});
+        return reinterpret_cast<jlong>(new Preview{std::move(window), rainlight::Scene(std::move(art)), {}, {}});
     } catch (...) {
         return 0;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_lanternfen_preview_MainActivity_nativeResize(JNIEnv*, jobject, jlong handle, jint width, jint height) {
+    auto* p = preview(handle);
+    if (!p) return JNI_FALSE;
+    if (p->width == width && p->height == height) return JNI_TRUE;
+    try {
+        const bool scaled = width != rainlight::width || height != rainlight::height;
+        rainlight::CoverViewport viewport;
+        if (scaled && !viewport.resize(width, height)) return JNI_FALSE;
+        if (scaled && p->frame.empty()) p->frame.resize(rainlight::width * rainlight::height * 4);
+        if (ANativeWindow_setBuffersGeometry(p->window.get(), width, height, WINDOW_FORMAT_RGBA_8888) != 0) return JNI_FALSE;
+        p->viewport = std::move(viewport);
+        p->width = width;
+        p->height = height;
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
     }
 }
 
@@ -40,9 +63,16 @@ Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong hand
     auto* window = p->window.get();
     ANativeWindow_Buffer buffer{};
     if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return JNI_FALSE;
-    const bool rendered = buffer.width == rainlight::width && buffer.height == rainlight::height &&
-                          buffer.format == WINDOW_FORMAT_RGBA_8888 &&
-                          p->scene.render(static_cast<std::uint8_t*>(buffer.bits), buffer.stride, seconds);
+    bool rendered = false;
+    if (buffer.width == p->width && buffer.height == p->height && buffer.format == WINDOW_FORMAT_RGBA_8888) {
+        auto* out = static_cast<std::uint8_t*>(buffer.bits);
+        if (p->width == rainlight::width && p->height == rainlight::height) {
+            rendered = p->scene.render(out, buffer.stride, seconds);
+        } else {
+            rendered = p->scene.render(p->frame.data(), rainlight::width, seconds) &&
+                       p->viewport.blit(p->frame.data(), rainlight::width, out, buffer.stride);
+        }
+    }
     const int posted = ANativeWindow_unlockAndPost(window);
     return rendered && posted == 0 ? JNI_TRUE : JNI_FALSE;
 }
