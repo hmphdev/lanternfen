@@ -17,6 +17,7 @@ struct Preview {
     rainlight::CoverViewport viewport;
     std::vector<std::uint8_t> frame;
     int width = rainlight::width, height = rainlight::height;
+    bool mapped = false;
 };
 Preview* preview(jlong handle) { return reinterpret_cast<Preview*>(handle); }
 }
@@ -37,17 +38,19 @@ Java_dev_lanternfen_preview_MainActivity_nativeCreate(JNIEnv* env, jobject, jobj
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_lanternfen_preview_MainActivity_nativeResize(JNIEnv*, jobject, jlong handle, jint width, jint height) {
+Java_dev_lanternfen_preview_MainActivity_nativeConfigure(JNIEnv*, jobject, jlong handle, jint width, jint height,
+                                                          jdouble zoom, jdouble centerX, jdouble centerY) {
     auto* p = preview(handle);
     if (!p) return JNI_FALSE;
-    if (p->width == width && p->height == height) return JNI_TRUE;
     try {
-        const bool scaled = width != rainlight::width || height != rainlight::height;
+        const bool mapped = width != rainlight::width || height != rainlight::height || zoom != 1;
         rainlight::CoverViewport viewport;
-        if (scaled && !viewport.resize(width, height)) return JNI_FALSE;
-        if (scaled && p->frame.empty()) p->frame.resize(rainlight::width * rainlight::height * 4);
-        if (ANativeWindow_setBuffersGeometry(p->window.get(), width, height, WINDOW_FORMAT_RGBA_8888) != 0) return JNI_FALSE;
+        if (mapped && !viewport.resize(width, height, zoom, centerX, centerY)) return JNI_FALSE;
+        if (mapped && p->frame.empty()) p->frame.resize(rainlight::width * rainlight::height * 4);
+        if ((p->width != width || p->height != height) &&
+            ANativeWindow_setBuffersGeometry(p->window.get(), width, height, WINDOW_FORMAT_RGBA_8888) != 0) return JNI_FALSE;
         p->viewport = std::move(viewport);
+        p->mapped = mapped;
         p->width = width;
         p->height = height;
         return JNI_TRUE;
@@ -66,7 +69,7 @@ Java_dev_lanternfen_preview_MainActivity_nativeDraw(JNIEnv*, jobject, jlong hand
     bool rendered = false;
     if (buffer.width == p->width && buffer.height == p->height && buffer.format == WINDOW_FORMAT_RGBA_8888) {
         auto* out = static_cast<std::uint8_t*>(buffer.bits);
-        if (p->width == rainlight::width && p->height == rainlight::height) {
+        if (!p->mapped) {
             rendered = p->scene.render(out, buffer.stride, seconds);
         } else {
             rendered = p->scene.render(p->frame.data(), rainlight::width, seconds) &&

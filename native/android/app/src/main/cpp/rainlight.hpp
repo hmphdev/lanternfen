@@ -15,7 +15,8 @@ inline constexpr std::size_t assetSize = (2 * width * height + 5 * spriteWidth *
 // Maps the composed scene to an edge-to-edge physical viewport with nearest sampling.
 class CoverViewport {
 public:
-    bool resize(int viewportWidth, int viewportHeight);
+    bool resize(int viewportWidth, int viewportHeight, double magnification = 1,
+                double centerX = .5, double centerY = .5);
     bool blit(const std::uint8_t* source, int sourceStride,
               std::uint8_t* output, int outputStride) const;
 

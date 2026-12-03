@@ -1,6 +1,6 @@
 # Lanternfen — native Rainlight preview
 
-A first Android port of `../lanternfen-v5.html`, not a WebView. The original artwork is rerasterized into two RGBA plates and five Veyr poses for a 1440×810 frame; it ships with the app. In landscape, C++ crops to fill the physical viewport and samples the source with nearest-neighbor filtering. Flutter displays that buffer without a cover transform. Portrait keeps the complete composition. C++ composites those assets and animates rain, ripples, falls, foliage, and lantern light in real time. This slice is still a visual demo, not the combat or simulation game.
+A first Android port of `../lanternfen-v5.html`, not a WebView. The original artwork is rerasterized into two RGBA plates and five Veyr poses for a 1440×810 frame; it ships with the app. In landscape, C++ crops to fill the physical viewport and samples the source with nearest-neighbor filtering. Flutter displays that buffer without a cover transform. Portrait keeps the complete composition. C++ composites those assets and animates rain, ripples, falls, foliage, and lantern light in real time. This slice is still a visual demo, not the combat or simulation game. Pinch or use +/− to zoom from 1× to 4×, and drag to pan when zoomed in. At 1× the original framing is restored.
 
 - `lib/main.dart` — Flutter/Dart layout, motion toggle, reduced-motion support, and native texture display.
 - `android/app/src/main/kotlin/…/MainActivity.kt` — Android lifecycle, texture registration, JNI, and render-thread pacing.

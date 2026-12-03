@@ -94,6 +94,21 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // At 2× with the original aspect ratio, the centered crop uses the middle half.
+    assert(viewport.resize(width, height, 2, .5, .5));
+    assert(viewport.blit(pattern.data(), width, later.data(), stride));
+    for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
+        const auto* expected = pattern.data() + (((height+2*y+1)/4)*width+(width+2*x+1)/4)*4;
+        assert(std::memcmp(later.data()+(y*stride+x)*4, expected, 4) == 0);
+    }
+    assert(viewport.resize(width, height, 2, 0, 1));
+    assert(viewport.blit(pattern.data(), width, later.data(), stride));
+    assert(std::memcmp(later.data(), pattern.data()+height/2*width*4, 4) == 0);
+    assert(!viewport.resize(width, height, 5, .5, .5));
+    assert(viewport.resize(width, height, 1, 0, 1));
+    assert(viewport.blit(initial.data(), stride, later.data(), stride));
+    assert(initial == later);
+
     std::ofstream image(argv[2], std::ios::binary);
     image << "P6\n" << width << ' ' << height << "\n255\n";
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {

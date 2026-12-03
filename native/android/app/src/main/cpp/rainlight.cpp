@@ -153,20 +153,27 @@ void atmosphere(const Canvas& c,double t) {
 }
 }
 
-bool CoverViewport::resize(int viewportWidth, int viewportHeight) {
-    if (viewportWidth < 1 || viewportHeight < 1 || viewportWidth > 4096 || viewportHeight > 4096) return false;
-    const double zoom = std::max(double(viewportWidth)/width, double(viewportHeight)/height);
-    const auto map = [zoom](int length, int sourceLength, double anchor) {
+bool CoverViewport::resize(int viewportWidth, int viewportHeight, double magnification,
+                           double centerX, double centerY) {
+    if (viewportWidth < 1 || viewportHeight < 1 || viewportWidth > 4096 || viewportHeight > 4096 ||
+        !std::isfinite(magnification) || !std::isfinite(centerX) || !std::isfinite(centerY) ||
+        magnification < 1 || magnification > 4 || centerX < 0 || centerX > 1 || centerY < 0 || centerY > 1) return false;
+    const double zoom = std::max(double(viewportWidth)/width, double(viewportHeight)/height)*magnification;
+    const auto map = [zoom, magnification](int length, int sourceLength, double anchor, double center) {
         std::vector<int> indices(length);
-        const double crop = (sourceLength-length/zoom)*anchor;
+        const double visible = length/zoom;
+        const double maxStart = std::max(0.0, sourceLength-visible);
+        const double crop = magnification == 1
+            ? maxStart*anchor
+            : std::clamp(center*sourceLength-visible*.5, 0.0, maxStart);
         for (int i=0; i<length; ++i) {
             indices[i] = std::clamp(static_cast<int>(std::floor((i+.5)/zoom+crop)), 0, sourceLength-1);
         }
         return indices;
     };
     // On wider displays preserve the same shoreline-biased framing as the Flutter cover layout.
-    auto columns = map(viewportWidth, width, .5);
-    auto rows = map(viewportHeight, height, .64);
+    auto columns = map(viewportWidth, width, .5, centerX);
+    auto rows = map(viewportHeight, height, .64, centerY);
     columns_.swap(columns);
     rows_.swap(rows);
     return true;
