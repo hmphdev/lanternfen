@@ -278,13 +278,20 @@ bool CoverViewport::blit(const std::uint8_t* source, int sourceStride,
                 for (auto run : runs_) {
                     std::uint32_t pixel;
                     std::memcpy(&pixel, row+run.source*4, 4);
-                    if (run.count >= 2) {
-                        const std::uint64_t pair = pixel | (std::uint64_t(pixel) << 32);
-                        for (int pairs=run.count/2; pairs>0; --pairs, to+=8) std::memcpy(to, &pair, 8);
-                    }
-                    if (run.count%2) {
+                    if (run.count == 1) {
                         std::memcpy(to, &pixel, 4);
                         to += 4;
+                    } else {
+                        const std::uint64_t pair = pixel | (std::uint64_t(pixel) << 32);
+                        std::memcpy(to, &pair, 8);
+                        to += 8;
+                        if (run.count > 2) {
+                            for (int pairs=run.count/2-1; pairs>0; --pairs, to+=8) std::memcpy(to, &pair, 8);
+                            if (run.count%2) {
+                                std::memcpy(to, &pixel, 4);
+                                to += 4;
+                            }
+                        }
                     }
                 }
             }

@@ -73,6 +73,14 @@ Future<({Origin origin, bool usedEnquiry})> chooseOrigin(
   List<String> answers, {
   required bool online,
 }) async {
+  if (answers.length != crossingQuestions.length) {
+    return (origin: Origin.bank, usedEnquiry: false);
+  }
+  for (var i = 0; i < answers.length; ++i) {
+    if (!crossingQuestions[i].choices.containsKey(answers[i])) {
+      return (origin: Origin.bank, usedEnquiry: false);
+    }
+  }
   final endpoint = routeEndpoint;
   if (online && endpoint != null) {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
@@ -99,8 +107,10 @@ Future<Origin?> _request(
 ) async {
   final request = await client.postUrl(uri);
   request.followRedirects = false;
+  final payload = utf8.encode(jsonEncode({'answers': answers}));
   request.headers.contentType = ContentType.json;
-  request.write(jsonEncode({'answers': answers}));
+  request.contentLength = payload.length;
+  request.add(payload);
   final reply = await request.close();
   if (reply.statusCode != HttpStatus.ok) return null;
   final body = <int>[];

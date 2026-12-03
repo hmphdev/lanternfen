@@ -21,6 +21,13 @@ void main() {
       'wonder',
     ], online: false);
     expect(mixed.origin, Origin.east);
+    final invalid = await chooseOrigin([
+      'distance',
+      'shelter',
+      'wonder',
+    ], online: true);
+    expect(invalid.origin, Origin.bank);
+    expect(invalid.usedEnquiry, isFalse);
   });
 
   testWidgets('title asks three questions, then offers the selected origin', (
