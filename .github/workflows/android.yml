@@ -2,7 +2,7 @@ name: Android release APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'lanternfen/*']
     paths: ['native/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
@@ -31,8 +31,16 @@ jobs:
           channel: stable
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
-      - name: Test C++ renderer
-        run: ./tests/check_renderer.sh
+      - name: Test gameplay and benchmark the C++ renderer
+        env:
+          BENCHMARK: '1'
+        run: ./tests/check_renderer.sh "$RUNNER_TEMP/rainlight.ppm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lanternfen-gameplay-frame
+          path: ${{ runner.temp }}/rainlight.ppm
+          if-no-files-found: error
+          retention-days: 14
       - name: Resolve Flutter dependencies
         run: flutter pub get
       - name: Analyze Dart

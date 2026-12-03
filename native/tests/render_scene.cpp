@@ -1,4 +1,5 @@
 #include "rainlight.hpp"
+#include "game.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -17,6 +18,9 @@ int main(int argc, char** argv) {
     std::ifstream asset(argv[1], std::ios::binary);
     std::vector<std::uint8_t> art((std::istreambuf_iterator<char>(asset)), {});
     assert(art.size() == assetSize);
+    Game game;
+    game.setTerrain(art.data() + width*height*4);
+    game.reset();
     Scene empty({});
     Scene scene(std::move(art));
     constexpr int stride = width + 13;
@@ -109,11 +113,38 @@ int main(int argc, char** argv) {
     assert(viewport.blit(initial.data(), stride, later.data(), stride));
     assert(initial == later);
 
+    // Inspect a deterministic three-shot strip: spawn, walking after lighting
+    // the west beacon, then airborne. Also verify reduced motion dims ambience
+    // without freezing the player or losing opaque output/row padding.
     std::ofstream image(argv[2], std::ios::binary);
-    image << "P6\n" << width << ' ' << height << "\n255\n";
-    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-        image.write(reinterpret_cast<const char*>(initial.data() + (y*stride+x)*4), 3);
+    image << "P6\n" << width/2 << ' ' << height/2*3 << "\n255\n";
+    double now = 0;
+    const auto step = [&](GameInput input, int frames) {
+        for (int i=0; i<frames; ++i) {
+            game.step(input, 1.0/60);
+            input.jumpPressed = false;
+            now += 1.0/60;
+        }
+    };
+    for (int shot=0; shot<3; ++shot) {
+        if (shot == 1) step({-1}, 42);
+        if (shot == 2) step({1,true,true}, 15);
+        assert(scene.renderGame(later.data(), stride, now, game, false));
+        assert(scene.renderGame(initial.data(), stride, now, game, false));
+        assert(initial == later);
+        if (shot == 1) assert(game.beacons()[0].lit && game.player().grounded);
+        if (shot == 2) assert(!game.player().grounded);
+        assert(scene.renderGame(initial.data(), stride, now, game, true));
+        assert(initial != later);
+        for (int y=0; y<height; ++y) {
+            const auto* row = later.data() + std::size_t(y)*stride*4;
+            for (int x=0; x<width; ++x) {
+                assert(row[x*4+3] == 255);
+                if (x%2 == 0 && y%2 == 0) image.write(reinterpret_cast<const char*>(row+x*4), 3);
+            }
+            assert(std::all_of(row+width*4, row+stride*4, [](std::uint8_t v) { return v == 0xcc; }));
+        }
     }
     if (!image) return 3;
-    std::cout << "Native Rainlight renders deterministic animation and covers wide viewports without filtering.\n";
+    std::cout << "Lanternfen renders deterministic gameplay and covers wide viewports without filtering.\n";
 }

@@ -1,10 +1,17 @@
-# Lanternfen — native Rainlight preview
+# Lanternfen — Rainlight
 
-A first Android port of `../lanternfen-v5.html`, not a WebView. The original artwork is rerasterized into two RGBA plates and five Veyr poses for a 1440×810 frame; it ships with the app. In landscape, C++ crops to fill the physical viewport and samples the source with nearest-neighbor filtering. Flutter displays that buffer without a cover transform. Portrait keeps the complete composition. C++ composites those assets and animates rain, ripples, falls, foliage, and lantern light in real time. This slice is still a visual demo, not the combat or simulation game. Pinch or use +/− to zoom from 1× to 4×, and drag to pan when zoomed in. At 1× the original framing is restored.
+A playable Android slice set in a rain-soaked ravine. Guide Veyr to the three unlit waylights: one to the west, another on the sloping bank, and one beyond the shallows. A light catches when Veyr gets close. Rekindle all three to finish the route and unlock a replay.
 
-- `lib/main.dart` — Flutter/Dart layout, motion toggle, reduced-motion support, and native texture display.
+- **Touch:** Hold the left/right arrows to move. Tap the up arrow for a short hop or hold it to jump higher. Movement and jumping work together.
+- **Keyboard:** Left/right arrows or A/D to move; Space, Up, or W to jump. Press R at the ending to replay.
+- **Camera:** Pinch on the scene to zoom from 1× to 4×, drag when zoomed in, and double-tap to reset. Moving or jumping returns to the overview. There are no pause or zoom buttons.
+- **Reduced motion:** The system setting freezes ambient animation and hides falling particles without stopping platforming. Backgrounding the app suspends gameplay and clears held controls.
+
+This is a native C++17/Flutter app, not a WebView. It composites the original 1440×810 pixel art with bespoke walk and jump poses, waterfall and rain layers, footstep spray, and dynamic lantern light. Android targets 60 FPS, parks the render thread in the background and caps high-DPI output at approximately 1.44 megapixels. Landscape fills the display with nearest sampling; portrait keeps the full composition.
+
+- `lib/main.dart` — touch gestures, keyboard input, HUD, and native texture display.
 - `android/app/src/main/kotlin/…/MainActivity.kt` — Android lifecycle, texture registration, JNI, and render-thread pacing.
-- `android/app/src/main/cpp/rainlight.cpp` — platform-independent C++17 scene renderer. `android_bridge.cpp` posts frames to the Android surface.
+- `android/app/src/main/cpp/game.cpp` — fixed-step movement, terrain collision, and waylight progression. `rainlight.cpp` renders the scene and `android_bridge.cpp` posts frames to Android.
 
 ## Build the Android app
 
@@ -24,13 +31,13 @@ adb shell am start -n dev.lanternfen.preview/.MainActivity
 
 Public GitHub Actions builds and uploads an **unsigned release**. Sign that aligned artifact on the trusted machine with `tools/sign_release.sh`; the workflow never receives the key. Back up both files in `~/.config/lanternfen-signing/` securely and never commit them. The script checks the persistent certificate fingerprint. Android updates require that same certificate, the same application ID, and a version code that does not go backward.
 
-The C++ renderer can be tested without Flutter, Java, or the Android SDK:
+GitHub Actions runs the C++ gameplay and renderer tests, a host benchmark, Dart analysis, and the ARM64 Android build. The C++ checks can also be run without Flutter, Java, or the Android SDK:
 
 ```sh
-./tests/check_renderer.sh /tmp/rainlight.ppm
+BENCHMARK=1 ./tests/check_renderer.sh /tmp/rainlight.ppm
 ```
 
-The optional output is an RGB reference frame. The test checks deterministic animation, opaque RGBA output and row stride, and landscape crop behavior without blended colors.
+The optional output is a three-frame RGB storyboard (idle, walking, and jumping). The tests exercise movement, variable jumps, wading, waylight progression, replay, deterministic rendering, opaque RGBA output, row stride, and unfiltered landscape crops.
 
 ## Re-export the artwork
 
