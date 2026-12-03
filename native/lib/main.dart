@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'guide_setup.dart';
 import 'route_choice.dart';
 import 'title_menu.dart';
 
@@ -28,12 +29,32 @@ class Crossing extends StatefulWidget {
 
 class _CrossingState extends State<Crossing> {
   Origin? _origin;
+  GuideSettings? _guide;
+
+  Future<bool> _configureGuide() async {
+    final guide = await showDialog<GuideSettings>(
+      context: context,
+      builder: (_) => GuideSetup(model: _guide?.model ?? defaultSurplusModel),
+    );
+    if (!mounted || guide == null) return false;
+    setState(() => _guide = guide);
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
     final origin = _origin;
     if (origin == null) {
-      return TitleMenu(onEnter: (start) => setState(() => _origin = start));
+      return TitleMenu(
+        onEnter: (start) => setState(() => _origin = start),
+        askGuide: (answers) => chooseOrigin(
+          answers,
+          surplusKey: _guide?.key,
+          surplusModel: _guide?.model ?? defaultSurplusModel,
+        ),
+        configureGuide: usesPersonalGuide ? _configureGuide : null,
+        guideConfigured: _guide != null,
+      );
     }
     return Fen(origin: origin, onTitle: () => setState(() => _origin = null));
   }

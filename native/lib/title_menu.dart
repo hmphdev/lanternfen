@@ -7,10 +7,14 @@ class TitleMenu extends StatefulWidget {
     super.key,
     required this.onEnter,
     this.askGuide = chooseOrigin,
+    this.configureGuide,
+    this.guideConfigured = false,
   });
 
   final void Function(Origin) onEnter;
   final Future<Origin> Function(List<String>) askGuide;
+  final Future<bool> Function()? configureGuide;
+  final bool guideConfigured;
 
   @override
   State<TitleMenu> createState() => _TitleMenuState();
@@ -24,6 +28,18 @@ class _TitleMenuState extends State<TitleMenu> {
   bool _loading = false;
   Origin? _origin;
   RouteFailure? _failure;
+
+  Future<void> _begin() async {
+    final configure = widget.configureGuide;
+    if (configure != null && !widget.guideConfigured && !await configure())
+      return;
+    if (mounted) setState(() => _asking = true);
+  }
+
+  Future<void> _configureAndRetry() async {
+    final configure = widget.configureGuide;
+    if (configure != null && await configure() && mounted) _requestOrigin();
+  }
 
   void _answer(String choice) {
     if (_loading || _answers.length >= crossingQuestions.length) return;
@@ -108,7 +124,12 @@ class _TitleMenuState extends State<TitleMenu> {
         const SizedBox(height: 14),
         _label('R A I N L I G H T'),
         const SizedBox(height: 24),
-        _action('Begin the crossing', () => setState(() => _asking = true)),
+        _action('Begin the crossing', _begin),
+        if (widget.configureGuide != null && widget.guideConfigured)
+          TextButton(
+            onPressed: widget.configureGuide,
+            child: const Text('Guide settings', style: TextStyle(color: _gold)),
+          ),
         const SizedBox(height: 12),
         _line(
           'The online guide chooses where you begin from your three answers. An internet connection is required.',
@@ -129,15 +150,25 @@ class _TitleMenuState extends State<TitleMenu> {
         const SizedBox(height: 8),
         _line(switch (failure) {
           RouteFailure.notConfigured =>
-            'This build has no guide configured. A configured build is required to play.',
+            'There is no guide configured. Connect the Surplus guide to continue.',
+          RouteFailure.credentialsRejected =>
+            'Surplus rejected the key. Check your buyer key and try again.',
+          RouteFailure.paymentRequired =>
+            'Surplus requires funds for this request. Top up your account, then try again.',
+          RouteFailure.modelUnavailable =>
+            'Surplus could not use this model. Check the model ID in guide settings.',
           RouteFailure.invalidAnswers =>
             'The guide needs three valid answers. Go back and check your choices.',
           RouteFailure.unavailable =>
             'Your answers are saved here. Check your connection and try again.',
         }),
         const SizedBox(height: 15),
-        if (failure == RouteFailure.unavailable)
+        if (failure == RouteFailure.unavailable ||
+            failure == RouteFailure.paymentRequired)
           _action('Ask again', _requestOrigin),
+        if (widget.configureGuide != null &&
+            failure != RouteFailure.invalidAnswers)
+          _action('Guide settings', _configureAndRetry),
         TextButton(
           onPressed: _back,
           child: const Text('Back', style: TextStyle(color: _gold)),

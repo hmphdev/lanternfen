@@ -33,6 +33,38 @@ void main() {
     );
   });
 
+  test('Surplus response must be a completed, whitelisted choice', () {
+    String response(String content, [String reason = 'stop']) =>
+        '{"choices":[{"finish_reason":"$reason","message":{"content":"$content"}}]}';
+    expect(parseGuideOrigin(response(' west '), personal: true), Origin.west);
+    expect(parseGuideOrigin(response('north'), personal: true), isNull);
+    expect(
+      parseGuideOrigin(response('west', 'length'), personal: true),
+      isNull,
+    );
+    expect(parseGuideOrigin('{"origin":"east"}', personal: true), isNull);
+  });
+
+  testWidgets('personal build can configure the guide before answering', (
+    tester,
+  ) async {
+    var configured = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TitleMenu(
+          onEnter: (_) => fail('No model response was given'),
+          configureGuide: () async {
+            configured = true;
+            return true;
+          },
+        ),
+      ),
+    );
+    await press(tester, 'Begin the crossing');
+    expect(configured, isTrue);
+    expect(find.text(crossingQuestions.first.prompt), findsOneWidget);
+  });
+
   testWidgets('title waits for the guide and honors its choice', (
     tester,
   ) async {

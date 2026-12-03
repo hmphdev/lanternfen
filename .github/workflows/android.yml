@@ -71,12 +71,7 @@ jobs:
             exit 1
           fi
           "$tools/zipalign" -P 16 -f 4 "$APK" build/Lanternfen-android-arm64-release-unsigned.apk
-      - name: Explain missing guide configuration
-        if: ${{ vars.LANTERNFEN_ROUTE_URL == '' }}
-        run: |
-          echo 'ARM64 build verified, but no playable APK was published. Set the repository variable LANTERNFEN_ROUTE_URL and rerun this workflow.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: ${{ vars.LANTERNFEN_ROUTE_URL != '' }}
         with:
           name: Lanternfen-android-arm64-release-unsigned
           path: native/build/Lanternfen-android-arm64-release-unsigned.apk
